@@ -1,21 +1,21 @@
+<pre>
   NEP: TBD
   Title: Ed25519 Signature Verification Support
   Author: Jimmy Liao <vvvincentvan@gmail.com>
-  Type: Standard
   Status: Draft
+  Type: Standard
   Created: 2024-12-13
-  Requires: N/A
-  Hardfork: HF_Echidna
+</pre>
 
 ==Abstract==
 
-This NEP proposes the addition of Ed25519 signature verification support to Neo N3. This enhancement will expand Neo N3's cryptographic capabilities, enabling better integration with WebAuthn and various blockchain protocols, while also facilitating non-custodial solutions for services like Discord integration.
+This NEP documents Neo N3's native Ed25519 signature verification method, enabling better integration with WebAuthn and various blockchain protocols, while also facilitating non-custodial solutions for services like Discord integration.
 
 ==Motivation==
 
 Neo N3 currently supports various signature verification methods through its native contracts, including ECDSA with different curves and hash functions. However, there is a growing need for Ed25519 signature support due to several factors:
 
-1. WebAuthn Compatibility: Ed25519 is fully supported by WebAuthn, making it an ideal choice for simplified key management and transaction signing.
+1. WebAuthn Compatibility: WebAuthn authenticators that support EdDSA can use Ed25519 for simplified key management and transaction signing.
 
 2. Cross-Platform Integration: Ed25519 is widely adopted across major blockchain protocols, making it valuable for cross-chain compatibility and interoperability.
 
@@ -27,7 +27,7 @@ Neo N3 currently supports various signature verification methods through its nat
 
 ===Native Contract Interface===
 
-The Ed25519 signature verification will be added to the <code>CryptoLib</code> native contract in hardfork <code>HF_Echidna</code> with the following interface:
+The Echidna hardfork introduced the following Ed25519 signature verification method in the <code>CryptoLib</code> native contract:
 
 <pre>
 {
@@ -39,7 +39,7 @@ The Ed25519 signature verification will be added to the <code>CryptoLib</code> n
             "type": "ByteArray"
         },
         {
-            "name": "publicKey",
+            "name": "pubkey",
             "type": "ByteArray"
         },
         {
@@ -62,11 +62,8 @@ The verification method MUST follow these rules:
 
 2. Return Value:
    * Returns true if and only if the signature is a valid Ed25519 signature of the message under the provided public key
-   * Returns false in all other cases, including:
-     - Invalid public key length
-     - Invalid signature length
-     - Invalid signature format
-     - Any verification failure
+   * Returns false if a correctly sized public key and signature fail verification
+   * Before Gorgon, an incorrect public key or signature length returns false. From Gorgon onward, either length mismatch faults the VM.
 
 ===Cryptographic Specification===
 
@@ -81,7 +78,7 @@ The verification algorithm MUST follow the Ed25519 specification as defined in R
 
 ==Backwards Compatibility==
 
-This NEP introduces new functionality without modifying existing behavior. All existing signature verification methods will continue to work as before. The new method will only be available after the <code>HF_Echidna</code> hardfork activation.
+This NEP introduces new functionality without modifying existing behavior. All existing signature verification methods will continue to work as before. The method is available from Echidna onward. Callers that accept variable-length input can check the public key and signature lengths before calling the method to avoid the Gorgon fault.
 
 ==Test Vectors==
 
