@@ -1,0 +1,126 @@
+<pre>
+  NEP: TBD
+  Title: CryptoLib recoverSecp256K1 Public Key Recovery
+  Author: Fernando Díaz Toledano <shargon@gmail.com>, Jimmy Liao <vvvincentvan@gmail.com>
+  Status: Draft
+  Type: Standard
+  Created: 2024-12-18
+</pre>
+
+==Abstract==
+
+This NEP documents the <code>recoverSecp256K1</code> method in Neo N3's CryptoLib native contract. The method recovers a compressed SECP256K1 public key from a message hash and an ECDSA signature, improving interoperability with Bitcoin, Ethereum, and other SECP256K1-based systems.
+
+==Motivation==
+
+Most blockchain platforms use addresses derived from SECP256K1 public keys. When verifying signatures from these chains, only the signature, message, and signer's address are available. Native SECP256K1 public key recovery supports:
+
+1. Cross-chain bridge implementations
+2. Multi-chain dApp development
+3. Signature verification with only addresses
+4. Advanced signature schemes
+
+==Specification==
+
+===Native Contract Interface===
+
+The Echidna hardfork introduced the following method in CryptoLib. From Huyao onward, the method additionally requires both signature scalars to be in the range <code>1 &lt;= r,s &lt; n</code>, where <code>n</code> is the SECP256K1 group order.
+
+====SECP256K1 Public Key Recovery====
+<pre>
+{
+    "name": "recoverSecp256K1",
+    "safe": true,
+    "parameters": [
+        {
+            "name": "messageHash",
+            "type": "ByteArray"
+        },
+        {
+            "name": "signature",
+            "type": "ByteArray"
+        }
+    ],
+    "returntype": "ByteArray"
+}
+</pre>
+
+The method takes the following parameters:
+* messageHash: A 32-byte array containing the message hash.
+* signature: A 64 or 65-byte array containing the ECDSA signature
+  - For 64-byte signatures: contains <code>r[32] || yParityAndS[32]</code> in ERC-2098 compact signature representation, where the most significant bit of <code>s</code> encodes the recovery parity.
+  - For 65-byte signatures: contains <code>r[32] || s[32] || v[1]</code>, where <code>v</code> is the recovery ID.
+
+The method returns:
+* Success: a 33-byte compressed SEC public key.
+* Failure: <code>null</code>.
+
+===Input Requirements===
+
+The method <code>MUST</code> follow these rules:
+
+1. Input Requirements for recoverSecp256K1:
+   * messageHash: A 32-byte array containing the message hash
+   * signature: A 64 or 65-byte array containing the ECDSA signature
+     - For 64-byte signatures: follows ERC-2098 Compact Signature Representation where the most significant bit of s encodes the recovery bit (0 or 1)
+     - For 65-byte signatures: contains (r,s,v), where v is either 0..3 or 27..30
+
+2. Return Value:
+   * Success: 33-byte compressed public key in SEC format
+   * Failure: Returns null if:
+     - Invalid signature/component length
+     - Invalid recovery value (<code>v</code>)
+     - Out-of-range signature scalars from Huyao onward
+     - Invalid signature format
+     - Recovery failure
+
+===Technical Details===
+
+The recovery process <code>MUST</code> follow the SECP256K1 curve specifications:
+
+1. For concatenated signatures, split into <code>r</code>, <code>s</code>, and <code>v</code> components
+2. Apply SECP256K1 curve equation: <code>y² = x³ + 7</code> over field <code>F_p</code>
+   where <code>p = 2²⁵⁶ - 2³² - 2⁹ - 2⁸ - 2⁷ - 2⁶ - 2⁴ - 1</code>
+3. Use recovery ID <code>v</code> to determine the correct public key point
+4. Return the public key in compressed SEC format (33 bytes)
+
+==Test Vectors==
+
+The implementation <code>MUST</code> pass the following test vectors:
+
+<pre>
+-----TEST 1 (65-byte signature)-----
+Hash: 5ae8317d34d1e595e3fa7247db80c0af4320cce1116de187f8f7e2e099c0d8d0
+Signature: 45c0b7f8c09a9e1f1cea0c25785594427b6bf8f9f878a8af0b1abbb48e16d0920d8becd0c220f67c51217eecfd7184ef0732481c843857e6bc7fc095c4f6b78801
+Public Key: 034a071e8a6e10aada2b8cf39fa3b5fb3400b04e99ea8ae64ceea1a977dbeaf5d5
+
+-----TEST 2 (ERC-2098 compact signature)-----
+Hash: 5ae8317d34d1e595e3fa7247db80c0af4320cce1116de187f8f7e2e099c0d8d0
+Signature: 45c0b7f8c09a9e1f1cea0c25785594427b6bf8f9f878a8af0b1abbb48e16d0928d8becd0c220f67c51217eecfd7184ef0732481c843857e6bc7fc095c4f6b788
+Public Key: 034a071e8a6e10aada2b8cf39fa3b5fb3400b04e99ea8ae64ceea1a977dbeaf5d5
+
+-----TEST 3 (Invalid recovery ID)-----
+Hash: 5ae8317d34d1e595e3fa7247db80c0af4320cce1116de187f8f7e2e099c0d8d0
+Signature: 45c0b7f8c09a9e1f1cea0c25785594427b6bf8f9f878a8af0b1abbb48e16d0920d8becd0c220f67c51217eecfd7184ef0732481c843857e6bc7fc095c4f6b7881f
+Public Key: null
+
+-----TEST 4 (Invalid signature length)-----
+Hash: 5ae8317d34d1e595e3fa7247db80c0af4320cce1116de187f8f7e2e099c0d8d0
+Signature: 45c0b7f8c09a9e1f1cea0c25785594427b6bf8f9f878a8af0b1abbb48e16d0920d8becd0c220f67c51217eecfd7184ef0732481c843857e6bc7fc095c4f6
+Public Key: null
+</pre>
+
+==Backwards Compatibility==
+
+This NEP introduces new functionality without modifying existing behavior. All existing signature verification methods continue to work as before.
+
+==References==
+
+1. SEC 2: Recommended Elliptic Curve Domain Parameters
+2. Ethereum Yellow Paper (Appendix F: Signing Transactions)
+3. Bitcoin BIP-137: Signatures of Messages using Private Keys
+4. ERC-2098: Compact Signature Representation
+
+==Implementation==
+
+The C# implementation and source test vector were merged in Neo core pull request [https://github.com/neo-project/neo/pull/3696 neo-project/neo#3696]. The merged native method name is <code>recoverSecp256K1</code>.
