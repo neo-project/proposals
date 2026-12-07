@@ -66,8 +66,8 @@ It is bound to the consensus nodes the chain names for the block: <code>hash(S(N
 # Let <code>active</code> be whether <code>N &gt;= H</code>. <code>H</code> is in the state of the chain, so it is known when the state holds the block <code>N - 1</code>; ahead of the state it is not known.
 # When <code>active</code> is known to be false, the witness is verified as before: it carries the script.
 # Otherwise the witness is verified with the invocation script <code>IS(N)</code> and:
-#:* <code>VS(N)</code>, when the header carries its script. A header that carries its script is accepted when <code>active</code> is unknown, and when <code>active</code> is true only if <code>!same(N)</code>.
-#:* <code>S(N)</code>, when the header leaves it out. Such a header is accepted only if <code>active</code> is unknown or true, and <code>same(N)</code> holds. <code>S(N)</code> must exist and <code>hash(S(N)) == NC(N - 1)</code> must hold.
+#* <code>VS(N)</code>, when the header carries its script. A header that carries its script is accepted when <code>active</code> is unknown, and when <code>active</code> is true only if <code>!same(N)</code>.
+#* <code>S(N)</code>, when the header leaves it out. Such a header is accepted only if <code>active</code> is unknown or true, and <code>same(N)</code> holds. <code>S(N)</code> must exist and <code>hash(S(N)) == NC(N - 1)</code> must hold.
 # The verification runs under the same gas limit as the witness verification of a header before this NEP.
 
 The signatures are not verified again for a block whose witness is the one its verified header came with.
