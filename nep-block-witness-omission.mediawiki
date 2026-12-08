@@ -9,7 +9,7 @@
 
 ==Abstract==
 
-Every block header carries the full verification script of the consensus nodes in its witness, although the chain already names them: the <code>NextConsensus</code> field of the header before it is the hash of that script. This NEP lets a header leave the script out when the consensus nodes of its block are the ones of the block before it, from the <code>Iara</code> hardfork on. The header format, the <code>NextConsensus</code> field and the header version are unchanged. A scriptless witness is verified with the script the chain carries for it, bound by <code>NextConsensus</code>, and a block is persisted only when its witness is in the form the chain requires.
+Every block header carries the full verification script of the consensus nodes in its witness, although the chain already names them: the <code>NextConsensus</code> field of the header before it is the hash of that script. This NEP introduces header version 1, produced from the <code>Iara</code> hardfork on, whose witness leaves the script out when the consensus nodes of its block are the ones of the block before it. The first version 1 block carries the script, and so does the first block signed by a new validator set. The <code>NextConsensus</code> field is unchanged. A scriptless witness is verified with the script the chain carries for it, bound by <code>NextConsensus</code>, and the required form is enforced the same way whether the block before is persisted or only held by the header cache.
 
 ==Motivation==
 
@@ -24,6 +24,7 @@ Saving these bytes must not weaken verification. Dropping <code>NextConsensus</c
 For a block of height <code>N</code>:
 
 * <code>header(N)</code>: the header of the block.
+* <code>version(N)</code>: <code>header(N).Version</code>.
 * <code>NC(N)</code>: <code>header(N).NextConsensus</code>.
 * <code>VS(N)</code>: <code>VerificationScript</code> of the witness of <code>header(N)</code>.
 * <code>IS(N)</code>: <code>InvocationScript</code> of the witness of <code>header(N)</code>.
@@ -35,20 +36,19 @@ The hash of a block leaves its witness out, and the signatures of the consensus 
 
 ===The rule===
 
-From height <code>H</code> on, a header leaves its script out when the consensus nodes of its block are the ones of the block before it, and carries it otherwise:
+From height <code>H</code> on, blocks are produced with <code>version(N) = 1</code>; below it, with <code>version(N) = 0</code>. A header of version 0 carries its script, as it always did. A header of version 1 leaves its script out when the consensus nodes of its block are the ones of the block before it, and carries it otherwise:
 
 <pre>
-same(N) = N >= 2 and NC(N - 1) == NC(N - 2)
-
 required form of header(N):
-  N <  H                -> carries the script
-  N >= H and  same(N)   -> leaves the script out
-  N >= H and !same(N)   -> carries the script
+  version(N) == 0                          -> carries the script
+  version(N) == 1 and version(N - 1) == 0  -> carries the script
+  version(N) == 1 and NC(N - 1) != NC(N - 2) -> carries the script
+  otherwise                                -> leaves the script out
 </pre>
 
-When the consensus nodes change in the block before, the header carries the script so that the chain always holds the script for the consensus nodes it names.
+The first version 1 block carries the script, so that the chain never has to look for a script that is not there. When the consensus nodes change in the block before, the header carries the script of the new set for the same reason.
 
-A header of height below <code>H</code> is verified as before: its witness carries the script, and <code>hash(VS(N)) == NC(N - 1)</code>.
+A header of version above 1 is rejected.
 
 ===Resolving the script of a scriptless witness===
 
@@ -62,31 +62,28 @@ It is bound to the consensus nodes the chain names for the block: <code>hash(S(N
 
 ===Verification of a header===
 
-# The header is verified as before, except for its witness.
-# Let <code>active</code> be whether <code>N &gt;= H</code>. <code>H</code> is in the state of the chain, so it is known when the state holds the block <code>N - 1</code>; ahead of the state it is not known.
-# When <code>active</code> is known to be false, the witness is verified as before: it carries the script.
-# Otherwise the witness is verified with the invocation script <code>IS(N)</code> and:
-#* <code>VS(N)</code>, when the header carries its script. A header that carries its script is accepted when <code>active</code> is unknown, and when <code>active</code> is true only if <code>!same(N)</code>.
-#* <code>S(N)</code>, when the header leaves it out. Such a header is accepted only if <code>active</code> is unknown or true, and <code>same(N)</code> holds. <code>S(N)</code> must exist and <code>hash(S(N)) == NC(N - 1)</code> must hold.
+# The unsigned part of the header is verified as before.
+# The form of the witness is decided by the headers alone, by the rule above: the version of the header, the version of the header before it, and the next consensus of the two headers before it. It does not depend on the state of the chain.
+# A header that carries its script is verified with <code>IS(N)</code> and <code>VS(N)</code>, and <code>hash(VS(N)) == NC(N - 1)</code> must hold.
+# A header that leaves its script out is verified with <code>IS(N)</code> and <code>S(N)</code>. <code>S(N)</code> must exist and <code>hash(S(N)) == NC(N - 1)</code> must hold.
+# A header whose witness is not in the required form is invalid.
 # The verification runs under the same gas limit as the witness verification of a header before this NEP.
 
-The signatures are not verified again for a block whose witness is the one its verified header came with.
+The same rule applies whether the header before is persisted or only held by the header cache of a node syncing headers ahead of its state: the headers the rule reads are taken from the cache when it holds them, and from the chain otherwise.
+
+The signatures are not verified again for a block whose witness is the one its verified header came with. A block that arrives with another witness is verified with that witness, and a failure is the one of that copy alone.
 
 ===Persistence===
 
-A block is persisted only when its witness is in the required form, with the block before it persisted, so that <code>H</code>, <code>NC(N - 1)</code> and <code>NC(N - 2)</code> are known. The signatures of the witness are verified when they differ from the ones of the verified header of the block; otherwise the result of the verification of the header is reused.
-
-This holds for every block of a batch of blocks persisted together, and whichever way the header of the block was verified. The verdict on a block does not depend on the order it was received in.
-
-A block whose witness is not in the required form is not persisted. The block with the required witness has the same hash and takes its place.
+A block is verified in the required form before it is cached or persisted, whichever way its header was verified. The verdict on a block does not depend on the order it was received in, and the block cache holds only copies a node can persist.
 
 ===Block production===
 
-The consensus nodes sign the header data as before; the consensus messages are unchanged. A node assembling a block from the signatures sets the form of the witness by the rule above, with <code>H</code> taken from the state that holds the block before it. Every node derives the same form.
+The consensus nodes sign the header data as before; the consensus messages are unchanged. A node assembling a block from the signatures sets the version from the activation height of <code>Iara</code> in the state that holds the block before it, and the form of the witness by the rule above. Every node derives the same version and form.
 
 ===Networking===
 
-The hash of a block leaves its witness out, so a block invalid by its witness alone differs from a valid block with the same hash only by its witness. The node that sent such a block is the one to disconnect; the nodes that sent a block with the same hash and a valid witness are not at fault.
+The hash of a block leaves its witness out, so a block invalid by its witness alone differs from a valid block with the same hash only by its witness. The node that sent such a block is the one to disconnect; the nodes that sent a block with the same hash and a valid witness are not at fault. This holds for a failure of the form and for a failure of the signatures alike, and for a block replayed after the chain reached its height as well: the node it came from is remembered while it waits.
 
 ==Rationale==
 
@@ -94,11 +91,11 @@ The hash of a block leaves its witness out, so a block invalid by its witness al
 
 '''Why leave the script out exactly when the consensus nodes are unchanged.''' This is the only case where the script is already known to the chain, as <code>NC(N - 1) == NC(N - 2)</code> means the script of the consensus nodes of <code>header(N - 1)</code> is the one the chain holds for <code>header(N)</code>. In every other case the header carries the script, so the chain never has to look for a script that is not there.
 
-'''Why the form is required, not optional.''' With both forms valid, two blocks with the same hash and different witnesses would both be persisted, which makes the stored witness depend on which copy a node received first. With one required form, every node persists the same witness.
+'''Why the form is required, not optional.''' With both forms valid, two blocks with the same hash and different witnesses would both be accepted, which makes the stored witness depend on which copy a node received first. With one required form, every node persists the same witness.
 
-'''Why no new header version.''' The rule is tied to a height the chain already knows, the activation height of <code>Iara</code>. A version field would add a serialization change for information the state already provides.
+'''Why a new header version.''' The version marks the rule in the header itself, so the form of a witness is decided by the headers alone, without reading the activation height from the state. A node syncing headers ahead of its state applies the same rule as a node with the blocks persisted, and a header in the wrong form is rejected wherever it is seen. It also lets a node that does not implement this NEP reject the new blocks outright, instead of accepting a header it cannot verify.
 
-'''Why a header ahead of the state is accepted in either form.''' The activation height is in the state, which a node syncing headers first does not hold yet. The signatures bind the witness to the block either way, and the check before persistence applies the required form once the state holds the block before it. Rejecting a header ahead of the state for its form would reject valid headers before <code>H</code> or after it, depending on which form is chosen.
+'''Why the first version 1 block carries the script.''' The headers before it are of version 0 and the chain holds no scriptless witness yet; carrying the script gives every later scriptless witness a header to resolve to, without a special case for the activation height.
 
 '''Why the script is resolved from the nearest header that carries one.''' The consensus nodes change over time; the last carried script is the one the chain names with <code>NC(N - 1)</code>, and the check <code>hash(S(N)) == NC(N - 1)</code> makes a wrong resolution fail.
 
@@ -108,19 +105,19 @@ The hash of a block leaves its witness out, so a block invalid by its witness al
 
 Blocks before height <code>H</code> are not affected. Nodes that implement this NEP behave as before until <code>H</code>.
 
-A node that does not implement this NEP rejects every header from <code>H</code> on that leaves its script out, and forks away from the chain from the first such header. All nodes must upgrade before <code>Iara</code> is activated.
+A node that does not implement this NEP rejects every header of version 1, and forks away from the chain from height <code>H</code>. All nodes must upgrade before <code>Iara</code> is activated.
 
 ==Test Cases==
 
 The reference implementation covers the rule with these cases:
 
-* A header carries the script when the consensus nodes change in the block before, and leaves it out when they do not.
-* The first block carries the script, as there is nothing to compare its consensus nodes with.
-* A header before <code>H</code> carries the script; one that leaves it out before <code>H</code> is rejected.
+* A version 0 header carries the script; one that leaves it out is rejected.
+* The first version 1 block carries the script; one that leaves it out is rejected.
+* A version 1 header carries the script when the consensus nodes change in the block before, and leaves it out when they do not; the other form is rejected in each case.
 * A scriptless witness is verified with the script carried by the last header before it that carries one, and is rejected when no such header exists or the script does not hash to <code>NC(N - 1)</code>.
-* A header ahead of the state is accepted with either form; the same block received with its parent persisted is accepted only in the required form.
-* A block received before its parent is persisted only in the required form, whichever form its header was verified in.
-* A block invalid by its witness alone disconnects the node that sent it alone.
+* The same form is required whether the headers before are persisted or only held by the header cache, ahead of the state.
+* A block with a witness other than the one of its verified header is rejected in the required form, in both synchronization paths, and the copy with the required witness of the same hash is persisted.
+* A block invalid by its witness alone, by its form or by its signatures, disconnects the node that sent it alone, including when it was received before its parent and replayed later.
 
 Test vectors: the unit tests of the implementations below, in <code>UT_Header_WitnessScript</code>, <code>UT_Blockchain_Coverage</code> and <code>UT_TaskManager</code> (neo), and <code>UT_BlockWitness</code> and <code>UT_BlockWitness_Chain</code> (neo-node).
 
