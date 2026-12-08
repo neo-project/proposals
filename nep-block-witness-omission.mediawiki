@@ -48,7 +48,7 @@ required form of header(N):
 
 The first version 1 block carries the script, so that the chain never has to look for a script that is not there. When the consensus nodes change in the block before, the header carries the script of the new set for the same reason.
 
-A header of version above 1 is rejected.
+A header of version above 1 is rejected. So is a header of version 0 whose parent is of version 1: from height <code>H</code> on the version is 1, and it does not go back.
 
 ===Resolving the script of a scriptless witness===
 
@@ -112,6 +112,7 @@ A node that does not implement this NEP rejects every header of version 1, and f
 The reference implementation covers the rule with these cases:
 
 * A version 0 header carries the script; one that leaves it out is rejected.
+* A header of version 0 whose parent is of version 1 is rejected, in both synchronization paths.
 * The first version 1 block carries the script; one that leaves it out is rejected.
 * A version 1 header carries the script when the consensus nodes change in the block before, and leaves it out when they do not; the other form is rejected in each case.
 * A scriptless witness is verified with the script carried by the last header before it that carries one, and is rejected when no such header exists or the script does not hash to <code>NC(N - 1)</code>.
