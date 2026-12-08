@@ -75,7 +75,7 @@ The signatures are not verified again for a block whose witness is the one its v
 
 ===Persistence===
 
-A block is verified in the required form before it is cached or persisted, whichever way its header was verified. The verdict on a block does not depend on the order it was received in, and the block cache holds only copies a node can persist.
+A block is verified in the required form before it is cached or persisted, whichever way its header was verified. The verdict on a block does not depend on the order it was received in.
 
 ===Block production===
 
@@ -83,7 +83,7 @@ The consensus nodes sign the header data as before; the consensus messages are u
 
 ===Networking===
 
-The hash of a block leaves its witness out, so a block invalid by its witness alone differs from a valid block with the same hash only by its witness. The node that sent such a block is the one to disconnect; the nodes that sent a block with the same hash and a valid witness are not at fault. This holds for a failure of the form and for a failure of the signatures alike, and for a block replayed after the chain reached its height as well: the node it came from is remembered while it waits. A node keeps one copy per block hash while it waits for the block before it; when that copy fails by its witness, the other nodes that sent a block with the same hash are asked for it again.
+The hash of a block leaves its witness out, so a block invalid by its witness alone differs from a valid block with the same hash only by its witness. The node that sent such a block is the one to disconnect; the nodes that sent a block with the same hash and a valid witness are not at fault. This holds for a failure of the form and for a failure of the signatures alike, and for a block replayed after the chain reached its height as well: the node it came from is remembered while it waits. While a node waits for the block before it, it keeps a bounded number of copies per block hash, one for each witness it was sent, so that the copy the chain requires is not dropped for the one that came first; every copy is verified in the required form before it is persisted. When a copy kept for a hash fails by its witness, the other nodes that sent a block with the same hash are asked for it again, and one more copy of that hash is accepted from each of them.
 
 ==Rationale==
 
