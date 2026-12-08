@@ -75,7 +75,7 @@ The signatures are not verified again for a block whose witness is the one its v
 
 ===Persistence===
 
-A block is verified in the required form before it is cached or persisted, whichever way its header was verified. The verdict on a block does not depend on the order it was received in.
+A block is verified in the required form before it is persisted, whichever way its header was verified. The verdict on a block does not depend on the order it was received in.
 
 ===Block production===
 
