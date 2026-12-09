@@ -58,7 +58,7 @@ The script a scriptless witness is verified with is the script of the last heade
 S(N) = VS(k), where k = max { k &lt; N : VS(k) is not empty }
 </pre>
 
-It is bound to the consensus nodes the chain names for the block: <code>hash(S(N)) == NC(N - 1)</code> must hold, otherwise the header is invalid. A node may cache the last resolved script by its hash. In a consistent chain <code>S(N)</code> is the script of the header of the height the consensus nodes last changed, and <code>NC(k - 1) == NC(N - 1)</code>.
+It is bound to the consensus nodes the chain names for the block: <code>hash(S(N)) == NC(N - 1)</code> must hold, otherwise the header is invalid. A node may cache the last resolved script by its hash. The state also keeps a record of it: from height <code>H</code> on, when a block whose header carries its script is persisted, the native <code>Ledger</code> contract stores the hash of that block, as 32 bytes, under the key made of the id of the <code>Ledger</code> contract followed by the byte <code>0x0d</code>. The script is read from the header this record names, and the headers are walked back through only while the state holds no record. In a consistent chain <code>S(N)</code> is the script of the header of the height the consensus nodes last changed, and <code>NC(k - 1) == NC(N - 1)</code>.
 
 ===Verification of a header===
 
@@ -120,7 +120,7 @@ The reference implementation covers the rule with these cases:
 * A block with a witness other than the one of its verified header is rejected in the required form, in both synchronization paths, and the copy with the required witness of the same hash is persisted.
 * A block invalid by its witness alone, by its form or by its signatures, disconnects the node that sent it alone, including when it was received before its parent and replayed later.
 
-Test vectors: the unit tests of the implementations below, in <code>UT_Header_WitnessScript</code>, <code>UT_Blockchain_Coverage</code> and <code>UT_TaskManager</code> (neo), and <code>UT_BlockWitness</code> and <code>UT_BlockWitness_Chain</code> (neo-node).
+Test vectors: the unit tests of the implementations below, in <code>UT_Header_WitnessScript</code>, <code>UT_Blockchain_Coverage</code>, <code>UT_LedgerContract_LastHeaderWithScript</code> and <code>UT_TaskManager</code> (neo), and <code>UT_BlockWitness</code> and <code>UT_BlockWitness_Chain</code> (neo-node).
 
 ==Implementation==
 
