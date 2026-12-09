@@ -83,7 +83,7 @@ The consensus nodes sign the header data as before; the consensus messages are u
 
 ===Networking===
 
-The hash of a block leaves its witness out, so a block invalid by its witness alone differs from a valid block with the same hash only by its witness. The node that sent such a block is the one to disconnect; the nodes that sent a block with the same hash and a valid witness are not at fault. This holds for a failure of the form and for a failure of the signatures alike, and for a block replayed after the chain reached its height as well: the node it came from is remembered while it waits. While a node waits for the block before it, it keeps a bounded number of copies per block hash, one for each witness it was sent, so that the copy the chain requires is not dropped for the one that came first; every copy is verified in the required form before it is persisted. When a copy kept for a hash fails by its witness, the other nodes that sent a block with the same hash are asked for it again, and one more copy of that hash is accepted from each of them.
+The hash of a block leaves its witness out, so a block invalid by its witness alone differs from a valid block with the same hash only by its witness. The node that sent such a block is the one to disconnect; the nodes that sent a block with the same hash and a valid witness are not at fault. This holds for a failure of the form and for a failure of the signatures alike, and for a block replayed after the chain reached its height as well: the node it came from is remembered while it waits. While a node waits for the block before it, it keeps at most two copies per block hash, one for each witness it was sent, so that the copy the chain requires is not dropped for the one that came first; every copy is verified in the required form before it is persisted. When a copy kept for a hash fails by its witness, the other nodes that sent a block with the same hash are asked for it again, and one more copy of that hash is accepted from each of them.
 
 ==Rationale==
 
@@ -103,7 +103,7 @@ The hash of a block leaves its witness out, so a block invalid by its witness al
 
 ==Backwards Compatibility==
 
-Blocks before height <code>H</code> are not affected. Nodes that implement this NEP behave as before until <code>H</code>.
+Blocks before height <code>H</code> are not affected: a node that implements this NEP verifies them as before. Such a node also accepts a header of version 1 before <code>H</code>, while a node that does not implement this NEP rejects it, so no block of version 1 may be produced before every node has upgraded.
 
 A node that does not implement this NEP rejects every header of version 1, and forks away from the chain from height <code>H</code>. All nodes must upgrade before <code>Iara</code> is activated.
 
