@@ -154,7 +154,7 @@ The following JSON is the launch profile. Whitespace is insignificant before JCS
 
 The 1-byte unsigned identifier `schemeId` spans `0x01`–`0xFF` (`1..255`). Identifier `00`, permanently reserved `05` (`FN-DSA-512-reserved`), and any unassigned identifier at execution height MUST be rejected (`REQ-SA-SCHEME-001`). Implementations MUST dispatch key validation and signature verification through a pluggable descriptor table `(id, name, family, isPostQuantum, publicKeySize, signatureSize, verificationCpuUnits, activationHardfork, retiringHardfork, validator, verifier)` so adding future post-quantum algorithms (`0x08..0xFF`) or moving older algorithms to `Retiring (2)` requires only registering a descriptor entry and coordinated hardfork activation without altering `VerificationScript`, signing domains, `SmartAccount` records, or Layer-2 guard contracts:
 
-| ID | Name & Cryptographic Convention | Family | `pk` / `sig` (B) | `verificationCpuUnits` | Native Unified Inv (B) | Launch Status (`H_SA`) |
+| ID | Name & Cryptographic Convention | Family | `pk` / `sig` (B) | `verificationCpuUnits` | Native Unified Inv (B) | Baseline status (`HF_PostQuantum`) |
 |---:|---|---|---:|---:|---:|---|
 | `01` | `secp256r1-SHA256-prehashed` (SEC1 compressed point; fixed 64 B `r \|\| s`, non-DER, canonical low-S `1 <= s <= n/2`; prehashed verify over digest) | ECDSA | 33 / 64 | 32,768 | 102 | `1` (Active) |
 | `02` | `secp256k1-SHA256-prehashed` (SEC1 compressed point; fixed 64 B `r \|\| s`, non-DER, canonical low-S `1 <= s <= n/2`; prehashed verify over digest) | ECDSA | 33 / 64 | 32,768 | 102 | `1` (Active) |
@@ -187,6 +187,8 @@ Scheme identifiers MUST NEVER be burned or reassigned (`REQ-SA-SCHEME-003`).
 #### 2.2 Fail-Stop Startup Self-Check (`REQ-SA-SCHEME-004`)
 
 At node startup—before joining consensus or evaluating mempool/block witnesses—the node MUST verify native verifier library availability, binary artifact integrity, and exact `WireSizes` / `SigningSizes` parity for every scheme whose status is `Active (1)` or `Retiring (2)` at any configured network height. Missing libraries, artifact hash mismatches, or size mismatches MUST halt startup immediately (`fail-stop`); nodes MUST NOT mask broken verifiers behind `false` return values or per-transaction runtime exceptions (`REQ-SA-SCHEME-004`).
+
+The registry selects a verifier for one signature over a supplied digest. Track A supplies `Dnative` and does not read SmartAccount state. Changing the scheme or public key changes the script commitment and thus the receiving address. A SmartAccount can use the same verifiers with its own signing domains and authorization rules. Neither track changes the existing `System.Crypto.CheckMultisig` interface.
 
 ### 3. Stateless Native Unified Witness (`REQ-SA-IDENT-004`, `REQ-SA-NATIVE-001` .. `004`)
 
@@ -284,7 +286,7 @@ This formula uses the Huyao opcode schedule and the Faun pico fee factor. Use th
 
 #### 4.3 Activation Height & Node Custody Boundary (`REQ-SA-ACT-001`, `REQ-SA-ACT-002`)
 
-- **Three-Layer Decoupled Activation (`REQ-SA-ACT-001`):** Layer 0 (`HF_PostQuantum`) initializes the extensible signature scheme registry and verifier tables; Track A (`ProtocolSettings.PostQuantumWitnessHeight >= HF_PostQuantum`) independently activates `System.Crypto.CheckSigGeneric` and the 39-byte unified script regardless of whether Track B (`SmartAccountEnabled` / `SmartAccountActivationHeight >= HF_PostQuantum`) is active. Omitting `PostQuantumWitnessHeight` disables Track A unified witnesses (including 102-byte ECDSA unified witnesses); at `h < PostQuantumWitnessHeight`, nodes MUST reject `CheckSigGeneric`.
+- **Three-Layer Decoupled Activation (`REQ-SA-ACT-001`):** Layer 0 (`HF_PostQuantum`) initializes the extensible signature scheme registry and verifier tables; Track A (`ProtocolSettings.PostQuantumWitnessHeight >= HF_PostQuantum`) activates `System.Crypto.CheckSigGeneric` and the 39-byte unified script independently of Track B. When SmartAccount is enabled, its effective height is `H_SA = SmartAccountActivationHeight ?? HF_PostQuantum` and MUST be at least `HF_PostQuantum`. Omitting `PostQuantumWitnessHeight` disables Track A unified witnesses (including 102-byte ECDSA unified witnesses); at `h < PostQuantumWitnessHeight`, nodes MUST reject `CheckSigGeneric`.
 - **On-chain discovery alignment:** When `SmartAccount` is deployed alongside Layer 0, `SmartAccount.getProtocolInfo()` exposes `[protocolVersion, networkMagic, genesisHash, core20, profileDigest, activationHeight, pqWitnessHeight, schemeStatuses, storagePrice, baseCpuUnits]`. On a standalone Track A network the singleton may be absent. Clients MUST obtain the Track A schedule from independently verified network settings in that case.
 - **Stateless node boundary:** Consensus nodes act purely as verifiers under this specification and MUST NOT store post-quantum user private keys or embed PQ seeds into node-managed NEP-2 files (wallet key storage is specified in `nep-pq-keystore`).
 - **Validator consensus out of scope (`REQ-SA-ACT-002`):** dBFT `ExtensiblePayload` (`1,024` B) remains unmodified and is tracked separately.
