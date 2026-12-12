@@ -1,6 +1,6 @@
 ```text
 NEP: <to be assigned>
-Title: Post-Quantum Schemes and Native Witness
+Title: Post-Quantum Native Verification Script
 Author: Jimmy Liao
 Discussions-To: https://github.com/neo-project/proposals/issues/246
 Status: Draft
@@ -29,6 +29,8 @@ Conversely, requiring every user to pay storage rent to register a key on chain 
 5. **Clear separation from validator consensus.** Expanding transaction witness capacity to `67,072` B requires no change to Transaction v0 serialization and keeps dBFT consensus `ExtensiblePayload` (`1,024` B) isolated on its own track (`REQ-SA-ACT-002`).
 
 ## Specification
+
+This specification owns the ordinary account verification script and its three-item invocation. Section 2 defines the shared signature registry. Section 3 defines the exact script bytes. The [SmartAccount verification script](https://github.com/neo-project/proposals/issues/256) has a different address and a separate activation condition.
 
 The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **SHOULD**, **SHOULD NOT**, **RECOMMENDED**, **MAY**, and **OPTIONAL** in this document are to be interpreted as described in RFC 2119. Requirement identifiers (`REQ-SA-*`) correspond to `protocol/requirements.json` and the pinned machine-readable profile `protocol/profile.json` (`1,627` B canonical JSON, `profileDigest = 66d442ce4b7a4ed554b69515413a15adbdc30da6840215094b4bc864777e36d6`, `REQ-SA-ENC-004`).
 
@@ -205,7 +207,7 @@ address            = ScriptHash(VerificationScript) = RIPEMD160(SHA256(Verificat
 | `34` | `1` | `41` | `SYSCALL` |
 | `35` | `4` | `2D 9C 41 32` | `System.Crypto.CheckSigGeneric` (`2d9c4132`) |
 
-`C` commits uniformly to `(schemeId, publicKey)` across Track A and Track B, keeping the `39` B `VerificationScript` exact while ensuring every address derives uniquely from one scheme-bound `keyHash` (`nep-pq-keystore`).
+An ordinary verification script commits to exactly one scheme-bound key hash. SmartAccount reuses the same key-hash function for custody records, but derives its receiving address from its own proxy script.
 
 #### 3.2 Exact Three-Item `InvocationScript` (`REQ-SA-NATIVE-002`)
 
@@ -345,7 +347,7 @@ Testnet fixture (`894710606`, `07`) yields `dcc65c8264baf597a7f38deb4f4fb35aa205
 | `06` | `0d8103` | `0d9a02` | `1,570` | `524,288` | `15,728,858` | `15,728,910` |
 | `07` | `0c20` | `0db01e` | `7,894` | `524,288` | `15,728,858` | `15,728,910` |
 
-- Real ML-DSA-65 Track A Invocation (`5,268` B = `14 || 0da007 || pk || 0ded0c || sig`, derived from `nep-pq-keystore` seed `xi(04, 0, 0)`, signed over test-magic `168496141` `Dnative` `3c71b5377b3c64328759bf0329cf38e24816cfa1caa969276333a653b69712e9`): `SHA256(pk) = 5ae25477e0a9fcae12f3785c58298a26678961d7ca3cc5f5e9633b90c51e3c61`, `keyHash = 67b8303b3b2d6d36a3a7a7d3ab39c4e35e575b1432d841a4990fb9f84f773fc7`, `SHA256(sig) = 56666c9bf4455ac0b115c168bf5eb60100804dafd3ca012493a839552f4c0a8e`, `SHA256(Invocation) = 5a34ae6a7ec60e8a450c4e4bc4bbd289d8f39a6bf636b15f8458def1152c29e8`, yielding wire script hash `8e6d8395be025ccd85ccb2a83f73c6b0f3a06c82` and Base58Check address `NYu4LAN2eQexnjDUbVqMYLizhdqJjLhNt6`.
+- Real ML-DSA-65 Track A Invocation (`5,268` B = `14 || 0da007 || pk || 0ded0c || sig`, derived from the [Post-Quantum Wallet Key Derivation](https://github.com/neo-project/proposals/issues/258) fixture `xi(04, 0, 0)`, signed over test-magic `168496141` `Dnative` `3c71b5377b3c64328759bf0329cf38e24816cfa1caa969276333a653b69712e9`): `SHA256(pk) = 5ae25477e0a9fcae12f3785c58298a26678961d7ca3cc5f5e9633b90c51e3c61`, `keyHash = 67b8303b3b2d6d36a3a7a7d3ab39c4e35e575b1432d841a4990fb9f84f773fc7`, `SHA256(sig) = 56666c9bf4455ac0b115c168bf5eb60100804dafd3ca012493a839552f4c0a8e`, `SHA256(Invocation) = 5a34ae6a7ec60e8a450c4e4bc4bbd289d8f39a6bf636b15f8458def1152c29e8`, yielding wire script hash `8e6d8395be025ccd85ccb2a83f73c6b0f3a06c82` and Base58Check address `NYu4LAN2eQexnjDUbVqMYLizhdqJjLhNt6`.
 - The TC-4 rows for reserved schemes describe encoding sizes and cost calculations only. A conforming client cannot submit them until activation.
 
 ### TC-5: Rejection and Fail-Stop Cases
