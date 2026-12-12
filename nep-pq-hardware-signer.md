@@ -23,7 +23,7 @@ Post-quantum signatures alter hardware-wallet engineering across buffer sizes, t
 
 ## Specification
 
-Related draft specifications pending NEP numbering: [pq-native-witness](https://github.com/neo-project/proposals/issues/246), [smartaccount](https://github.com/neo-project/proposals/issues/247).
+Related drafts pending NEP numbering: [Post-Quantum Native Verification Script](https://github.com/neo-project/proposals/issues/246), [SmartAccount Witness-First Native Account](https://github.com/neo-project/proposals/issues/247), [Post-Quantum Wallet Key Derivation](https://github.com/neo-project/proposals/issues/258).
 
 The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **SHOULD**, **SHOULD NOT**, **RECOMMENDED**, **MAY**, and **OPTIONAL** in this document are to be interpreted as described in RFC 2119. This specification inherits scheme identifiers `01`–`07`, wire limits (`witnessInvocationMaxBytes = 67,072`), and `profileDigest = 66d442ce4b7a4ed554b69515413a15adbdc30da6840215094b4bc864777e36d6` (`REQ-SA-ENC-004`..`005`) from `nep-pq-native-witness`, and `SmartAccount` domain preimages (`DsaTx`, `DsaAdmin`, `DsaGuardian`, `DsaMsg`) from `nep-smartaccount`. It defines strictly a Layer-2 host/device protocol with zero consensus changes.
 
@@ -125,7 +125,7 @@ Given device capability `{"schemes":[1,2,4],"maxWitnessBytes":4096,"maxInvocatio
 
 ### TC-2: Post-Quantum Firmware Verification KAT (`04` ML-DSA-65)
 
-Using the scheme `04` key derived from `nep-pq-keystore` seed `xi(04, 0, 0)` (`SHA256(pk) = 5ae25477e0a9fcae12f3785c58298a26678961d7ca3cc5f5e9633b90c51e3c61`):
+Using the scheme `04` key derived from the `nep-pq-key-derivation` fixture `xi(04, 0, 0)` (`SHA256(pk) = 5ae25477e0a9fcae12f3785c58298a26678961d7ca3cc5f5e9633b90c51e3c61`):
 
 - Synthetic firmware image SHA-256: `dae304547aa6c1dc5a8cc911c2072ba886cf41b73d4b16b045bd7afdf6026eab`
 - Valid deterministic `3,309`-byte `ML-DSA-65-pure` signature (FIPS 204 `rnd = 0x00^32`, empty context `""`): `SHA256(sig) = a947944ea30549397fab7e7db39167c80dd2c62d2870f586cd149587d0359fd2`
