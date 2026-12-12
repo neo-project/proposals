@@ -60,6 +60,8 @@ For an ordinary account, reconstruct the commitment from the public key when ava
 3. For a SmartAccount, retain the original identifier and receiving address as a pair. Before presenting a restored key as current authority, follow the [client interoperability rules](https://github.com/neo-project/proposals/issues/249) for live account, roster and generation checks. An offline import alone cannot establish the current authority.
 4. Preserve the complete encrypted record and any derivation coordinates when exporting. Never export a mnemonic or unencrypted secret as account metadata. One member's record does not represent a complete threshold quorum.
 
+For accounts using `neo-sa-origin/v1`, preserve the original identity binding across every rotation. The optional profile in [client interoperability](https://github.com/neo-project/proposals/issues/249) allows a wallet to locate that identity from the original mnemonic and passphrase. The encrypted entry for a current signer MUST retain that signer's own scheme and key material. A wallet MUST NOT overwrite them with the origin coordinates or infer current authority from the origin key. This profile adds no mandatory fields to existing NEP-6 files.
+
 ## Rationale
 
 NEP-6 already provides an extension object and permits a null key for nonstandard addresses. A wallet can use the same account list for classical, ordinary PQ and SmartAccount entries. The separate encryption record can be transferred independently of wallet presentation settings.
