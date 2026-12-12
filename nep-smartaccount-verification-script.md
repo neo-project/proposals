@@ -56,7 +56,7 @@ Execution leaves the proof on the stack before the proxy pushes the account iden
 
 ### 4. Activation and size accounting
 
-The service requires `SmartAccountEnabled` and a configured `SmartAccountActivationHeight >= HF_PostQuantum`. It can be active without `PostQuantumWitnessHeight`. The extended 67,072-byte invocation ceiling applies to this template only for eligible transactions at or above the account activation height. The 102,400-byte transaction limit and aggregate verification budget apply separately. The ordinary signature proposal specifies the common limits.
+The service requires a configured `HF_PostQuantum` and `SmartAccountEnabled` set to true (the default). The effective height is `H_SA = SmartAccountActivationHeight ?? HF_PostQuantum`. An explicit height MUST be at least `HF_PostQuantum`. If the service is disabled, omit `SmartAccountActivationHeight`. It can be active without `PostQuantumWitnessHeight`. The extended 67,072-byte invocation ceiling applies to this template only for eligible transactions at or above the account activation height. The 102,400-byte transaction limit and aggregate verification budget apply separately. The ordinary signature proposal specifies the common limits.
 
 A serialized witness has two VarBytes fields. Include the invocation and its length prefix, then the one-byte verification length `3c` and the 60 script bytes. Neither length prefix enters the address hash.
 
