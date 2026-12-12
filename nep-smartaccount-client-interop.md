@@ -34,7 +34,7 @@ The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **
 1. **Mandatory `getProtocolInfo()` & extensible scheme discovery:** Before building or signing Track B transactions or scoped-delegation/recovery admin payloads, clients MUST query read-only `SmartAccount.getProtocolInfo()`:
    `[protocolVersion, networkMagic, genesisHash, core20, profileDigest, activationHeight, pqWitnessHeight, schemeStatuses, storagePrice, baseCpuUnits]`.
    Clients MUST accept `schemeStatuses` lists containing `>= 7` ascending `[schemeId, status]` pairs (`0x01`–`0xFF`), resolve unknown or newly activated schemes (`>= 0x08`) on demand via read-only `SmartAccount.getSchemeInfo(schemeId)`, treat any unconfigured/unknown `schemeId > 7` fail-closed as `family = "Unknown"` (`isPostQuantum = false`) until explicitly backed by a validated client descriptor (never infer PQ trust from `schemeId > 7`), and fail closed if `protocolVersion != 1`, `core20` differs from `8480150c393799ced53e53c5fa7e7d22f0c38d39`, or `profileDigest` differs from `66d442ce4b7a4ed554b69515413a15adbdc30da6840215094b4bc864777e36d6`. Network/economic parameters (`activationHeight`, `pqWitnessHeight`, `storagePrice`, `Policy.GetMillisecondsPerBlock`) change dynamically without altering `profileDigest`.
-2. **Never cache `storagePrice` or assume static block time:** Element 9 (`storagePrice`) reflects the verifying block height's `LedgerContract` storage fee policy. Clients MUST re-read it for the target inclusion height and MUST NOT embed `storagePrice` as a compile-time constant. Clients computing threshold or recovery deadlines off-chain MUST read `Policy.GetMillisecondsPerBlock` (scaling all 4 timelock constants via `effectiveBlocks = max(40320, ceil(40320 * 15000 / msPerBlock))`, i.e., `201,600` blocks at a 3 s interval) and display BOTH exact `[readyHeight, endHeight]` block heights and estimated wall-clock timestamps.
+2. **Never cache `storagePrice` or assume static block time:** The ninth element `storagePrice` (index 8) comes from `Policy.GetStoragePrice` at the current snapshot. Clients MUST re-read it for the target inclusion height and MUST NOT embed `storagePrice` as a compile-time constant. Clients computing threshold or recovery deadlines off-chain MUST read `Policy.GetMillisecondsPerBlock` (scaling all 4 timelock constants via `effectiveBlocks = max(40320, ceil(40320 * 15000 / msPerBlock))`, i.e., `201,600` blocks at a 3 s interval) and display BOTH exact `[readyHeight, endHeight]` block heights and estimated wall-clock timestamps.
 3. **Three-layer track gating, `CalculateNetworkFee`/`invokescript`, and no silent fallback:** Track B calls MUST NOT dispatch when discovery is unavailable, when `activationHeight < 0` or below `activationHeight` (`H_SA`); Track A unified witnesses work independently whenever `pqWitnessHeight != null && NextBlockIndex >= pqWitnessHeight` (even if `SmartAccountEnabled == false`). When the singleton is unavailable, Track A clients MUST use independently verified network settings. Neither track requires the other to activate first. Wallets MUST parse exact witness byte lengths (`102`, `5,268`, `33,096`, `62,854`, and `0x04` threshold genesis), quote opcode-inclusive verification fees via RPC `CalculateNetworkFee` (supporting unsigned `ModeThreshold` worst-case subquorum sizing) and `invokescript` pre-execution, and MUST NEVER fall back silently to ECDSA (`01`/`02`) when a PQ scheme fails pre-flight checks.
 
 ### 2. Off-Chain Authentication & Message Signing (`REQ-SA-WALLET-003`, `REQ-SA-ABI-008`)
@@ -63,7 +63,23 @@ For any `SmartAccount` receiving address (`proxyAddress`), off-chain login and s
 ### 3. Post-Rotation Backup, Spare-Device Rebinding, and Discovery (`REQ-SA-WALLET-002`)
 
 1. **Mandatory non-secret identity backup:** Immediately after `bootstrapAccount` and `rotateCustody`, wallets MUST guide the user to export a secret-free identity binding record alongside their encrypted `neo-pq-keystore` / mnemonic backup:
-   `{"networkMagic": ..., "accountId": ..., "receivingAddress": ..., "custodySchemeId": ..., "custodyKeyHash": ..., "epoch": ..., "derivation": {"layer": "neo-pq-seed/v1", "account": 0, "index": 0}}` (including optional `memberDerivations` in Mode 1 so rotated keys with non-zero derivation indices restore immediately).
+   In the reference SDK format, `accountId` and `receivingAddress` are display-order UInt160 hex strings. The latter is the proxy script hash. Convert it to a network-specific Base58Check address for display. `accountIdWireHex` is the byte order used in the script. Preserve known derivation coordinates, including `memberDerivations` for threshold members. The following synthetic example has no derivation data.
+
+   ```json
+   {
+     "schema": "neo-sa-backup/v1",
+     "accountId": "0x2cfefcd7afc35dca5d788f5b08ed36fbeef34f30",
+     "accountIdWireHex": "304ff3eefb36ed085b8f785dca5dc3afd7fcfe2c",
+     "receivingAddress": "0xa6991f13ba7af9a3c7e9c13b589e79b178e5c0b4",
+     "custodySchemeId": 4,
+     "custodyKeyHash": "304ff3eefb36ed085b8f785dca5dc3afd7fcfe2cc80f7b1bbe2dfd4ccb7c5690",
+     "networkMagic": 860833102,
+     "epoch": "1",
+     "derivation": null,
+     "memberDerivations": []
+   }
+   ```
+
 2. **Manual known-address spare-device restore (exact `0x11` & bounded scan):** Spare-device recovery MUST support restoring solely from BIP39 mnemonic (or `sk` blob for Falcon `06`) + user-provided `receivingAddress` (or `accountId`):
    - When only `receivingAddress` is provided without explicit `accountId`, resolve `accountId` natively via storage prefix `0x11 || address20` (`getstorage(core20, 0x11 || address20)` / `resolveAccountIdFromReceivingAddress`), verify `getAccountAddress(accountId) == receivingAddress`, and query live `getAccount(accountId)`.
    - Re-derive `(schemeId, pk)` using saved `derivation` / `memberDerivations` coordinates when available, or run a bounded deterministic `(schemeId, account, index)` scan over active PQ schemes when restoring solely from mnemonic + `receivingAddress`, compute `keyHash = SHA256(U8(schemeId) || pk)`, and verify fail-closed that `keyHash` equals `custodyKeyHash` (Mode 0) or an active entry in `members` (Mode 1). Refuse adoption on any mismatch.
@@ -88,7 +104,7 @@ The following rules govern the account label:
 - **"Post-Quantum Protected" allowed ONLY when:**
   - Every committed custody/threshold/guardian key has been SHA-256-verified via `getKey(keyHash)`, AND
   - (`mode == 0` AND `custodySchemeId` is an `Active` post-quantum scheme (`04`, or future active `03`/`06`/`07`), **OR** `mode == 1` AND the count of non-`Active`-PQ members (classical `01`/`02` plus `Retiring` schemes) in `members` satisfies `N_classic < thresholdM`), **AND**
-  - When `getRecovery(accountId)` reports configured guardians (`guardianThresholdM >= 1`), the count of non-`Active`-PQ guardians satisfies `N_classic,guardian < guardianThresholdM`, **AND**
+  - When `getRecovery(accountId)` reports configured guardians (`guardianThresholdM >= 1`), the count of non-`Active`-PQ guardians satisfies `N_classic,guardian < guardianThresholdM`.
 - **Session scope:** A non-PQ session sets `allKeysPq = false` and requires a separate session warning. It does not change the custody and guardian quorum calculation (`pqProtected`). An incomplete session inventory cannot establish that every delegated key is PQ.
 - **Mandatory classic-downgrade & live `guardianGen` visibility:** Whenever `mode == 0` holds a classical/retiring custody key, `mode == 1` has `N_classic >= thresholdM`, OR `0x5A` guardians have `N_classic,guardian >= guardianThresholdM` (allowing classical guardian recovery to bypass PQ custody), UIs MUST suppress "Post-Quantum Protected" and display an explicit downgrade exposure warning. Wallets preparing a fresh `SetGuardians (0x06)` call after clearing guardians (`guardianThresholdM = 0`) MUST read the live `guardianGen` directly from `getRecovery(accountId)` (which returns `[0, guardianGen, [], Null]` for an existing account with cleared guardians).
 
