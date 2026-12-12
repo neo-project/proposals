@@ -26,7 +26,7 @@ Porting EVM-style account abstraction (`EntryPoint`, packed operation bundles, `
 
 ## Specification
 
-Related draft specifications pending NEP numbering: [pq-native-witness](https://github.com/neo-project/proposals/issues/246).
+Related drafts pending NEP numbering: [Post-Quantum Native Verification Script](https://github.com/neo-project/proposals/issues/246), [SmartAccount Verification Script](https://github.com/neo-project/proposals/issues/256).
 
 The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **SHOULD**, **SHOULD NOT**, **RECOMMENDED**, **MAY**, and **OPTIONAL** in this document are to be interpreted as described in RFC 2119. This NEP builds on `nep-pq-native-witness`, inheriting its notation (`||`, `U8`, `LE16`, `LE32`, `SHA256`, `ScriptHash`, minimal `PUSHDATA` `P(b)`, wire-vs-display order `REQ-SA-ENC-001`..`002`), scheme registry `01`–`07` (`REQ-SA-SCHEME-001`..`004`), byte ceilings, `MaxVerificationGas` budget checks (`REQ-SA-FEE-002`). SmartAccount uses its own signing domains in Section 3. Additionally, `BE32(x)`, `BE64(x)`, and `LE64(x)` denote 32-bit big-endian, 64-bit big-endian, and 64-bit little-endian unsigned integer encodings, `U16(0)` denotes two reserved `0x00` bytes, `PUSH2 = 0x12`, `PUSH5 = 0x15` (`CallFlags.ReadOnly`), `PUSH15 = 0x1F` (`CallFlags.All`), `PACK = 0xC0`, `ABORT = 0x38`, and `System.Contract.Call` interop ID `627d5b52`.
 
@@ -71,18 +71,9 @@ Inheriting key/signature lengths and `verificationCpuUnits` from `nep-pq-native-
 
 ### 2. Fixed 60-Byte `proxyScript` and Tagged `proofBlob` Format
 
-#### 2.1 `proxyScript` and Stack Convention (`REQ-SA-SA-001`, `REQ-SA-SA-002`)
+#### 2.1 Proxy interface
 
-Every `accountId` binds deterministically to a unique **60-byte** `VerificationScript` (`proxyScript`):
-
-```text
-0C 14 || accountId(20 B) || 12 C0 15 || 0C 06 || UTF8("verify") || 0C 14 || core20(20 B) || 41 62 7D 5B 52
-```
-
-During `Helper.VerifyWitness`, the NeoVM:
-1. Executes `InvocationScript`, which MUST consist of **exactly one** minimal canonical push `P(proofBlob)` (`REQ-SA-SA-002`), leaving `[proofBlob]` on the stack.
-2. Executes `proxyScript`: pushes `accountId`, executes `PUSH2 PACK` (`12 C0`) to pack `[accountId, proofBlob]`, pushes `CallFlags.ReadOnly` (`15`), `"verify"`, and `core20`, and executes `SYSCALL System.Contract.Call(core20, "verify", CallFlags.ReadOnly, [accountId, proofBlob])`.
-3. Accepts the witness iff `SmartAccount.verify` returns exact `Boolean true`.
+The normative [SmartAccount Verification Script](https://github.com/neo-project/proposals/issues/256) defines the complete 60-byte script, address derivation and the single canonical push of `proofBlob` (`REQ-SA-SA-001`, `REQ-SA-SA-002`). Its entry and calling script hash MUST equal the proxy address when the native service executes `verify(accountId, proof)`. The following section defines the payload inside the push. A correctly encoded proxy does not by itself establish authority.
 
 #### 2.2 Binary `proofBlob` Framing (`REQ-SA-SA-003`, `REQ-SA-SESSION-001`, `REQ-SA-SESSION-002`)
 
@@ -207,7 +198,7 @@ Inserting a new `0x60` key bills `(4 + 1 + 32 + 1 + len(pk)) * StoragePrice = (3
 - **Fee accounting (`REQ-SA-FEE-001`, `REQ-SA-FEE-002`):** `SmartAccount.verify` charges zero operation-decode surcharge and bills exact `verificationCpuUnits` per attempted verification; each proxy witness also pays the contract call (32,768 CPU), native method base (32,768 CPU) and applicable opcode charges. Under Huyao the proxy opcode term is 17,381 thousandths of a CPU unit, including the proof push. Public `Application` calls charge the method base separately. Pre-verification checks in `TriggerType.Verification` enforce `nep-pq-native-witness` `MaxVerificationGas` (`150,000,000` datoshi across all witnesses combined) and mempool per-`signer.Account` verified PQ/proxy concurrency quotas (`16` pooled transactions, allowing `Conflicts` fee-bump replacement).
 - **Separated 4-timelock block-height calibration (`REQ-SA-THRESH-001`, `REQ-SA-REC-001`):** `profile.json` separates `builtinThresholdChangeDelayBlocks`, `builtinThresholdChangeWindowBlocks`, `recoveryMinDelayBlocks`, and `recoveryWindowBlocks`, each holding `40,320` (`>= 7` days at `15 s`), while runtime execution scales dynamically via `max(baseBlocks15s, ceil(baseBlocks15s * 15000 / msPerBlock))` using `Policy.GetMillisecondsPerBlock(snapshot)` under `HF_Echidna` (producing `201,600` blocks = `7` days at a `3 s` interval while preserving the `40,320`-block minimum floor), evaluated strictly as `readyHeight <= h <= endHeight` and rendered in wallets as both exact block heights and estimated wall-clock times.
 - **Decoupled activation & consensus boundary (`REQ-SA-ACT-001`, `REQ-SA-ACT-002`):** Layer 0 (`HF_PostQuantum`) enables the scheme registry, Track A (`PostQuantumWitnessHeight >= HF_PostQuantum`) activates stateless unified witnesses independently, and Track B (`SmartAccountEnabled` + `SmartAccountActivationHeight >= HF_PostQuantum`) activates all 23 `SmartAccount` methods independently, leaving `ExtensiblePayload` (`1,024` B) untouched. An inactive singleton may be unavailable. A gateway reporting `activationHeight = -1` also indicates that Track B is unavailable. Neither track sets a lower bound on the other track’s height.
-- **Companion client specifications:** Key derivation and encrypted storage (`neo-pq-keystore`, NEP-2 exclusion) live in `nep-pq-keystore`; wallet/dApp recovery, live `getAccount` login checks, `Dmsg`, `AgentPolicyGuard` composition, PQ quorum completeness (`N_classic < M`), and the three mandatory pre-mainnet operational drills (`REQ-SA-GATE-001`) live in `nep-smartaccount-client-interop`; hardware clear-signing and chunked transport live in `nep-pq-hardware-signer`.
+- **Companion client specifications:** Key derivation belongs to [the derivation draft](https://github.com/neo-project/proposals/issues/258), encrypted private keys to [the keystore draft](https://github.com/neo-project/proposals/issues/248), and NEP-6 entries to [the wallet file draft](https://github.com/neo-project/proposals/issues/257). Wallet/dApp recovery, live `getAccount` login checks, `Dmsg`, `AgentPolicyGuard` composition, PQ quorum completeness (`N_classic < M`), and the three mandatory pre-mainnet operational drills (`REQ-SA-GATE-001`) live in `nep-smartaccount-client-interop`; hardware clear-signing and chunked transport live in `nep-pq-hardware-signer`.
 
 ## Rationale
 
