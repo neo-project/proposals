@@ -71,6 +71,8 @@ Inheriting key/signature lengths and `verificationCpuUnits` from `nep-pq-native-
 
 ### 2. Fixed 60-Byte `proxyScript` and Tagged `proofBlob` Format
 
+SmartAccount authenticates its proxy signer and manages that account. Verification is read-only. During Application, `bootstrapAccount` rechecks the opening proof and stores the tagged public key in `0x60`. Registration alone grants no authority. Subsequent proofs MUST omit both scheme identifiers and public keys. Resolve the current custody key (`0x00`), committed members selected by the mask (`0x02`) or authorized session key (`0x03`) against the registry and the applicable scheme status. Rotation preserves the original ID and proxy. Other signers retain their own verification paths.
+
 #### 2.1 Proxy interface
 
 The normative [SmartAccount Verification Script](https://github.com/neo-project/proposals/issues/256) defines the complete 60-byte script, address derivation and the single canonical push of `proofBlob` (`REQ-SA-SA-001`, `REQ-SA-SA-002`). Its entry and calling script hash MUST equal the proxy address when the native service executes `verify(accountId, proof)`. The following section defines the payload inside the push. A correctly encoded proxy does not by itself establish authority.
