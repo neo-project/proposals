@@ -75,6 +75,12 @@ Preimage layout MUST be exact **88 bytes**:
 - **No PQ `xpub` derivation:** Wallets MUST NOT expose child public-key (`xpub`) derivation for schemes `03`–`07`. Any BIP32-like path label MAY act strictly as a display alias over `(schemeId, account, index)`.
 - **Backup mode enforcement:** Rebuilding `03`, `04`, or `07` from `xi` MUST cross-check derived `pk` against stored address / `keyHash` / live `getAccount` (`nep-smartaccount-client-interop`). Wallets MUST refuse seed-only rebuilds for Falcon (`06`) during account recovery and restore `06` strictly from `sk`/`ref` records.
 
+### 4. Optional SmartAccount origin coordinates
+
+The `neo-sa-origin/v1` wallet profile uses the existing `neo-pq-seed/v1` function with `schemeId = 04`, the unsigned account number and `index = 0xffffffff`. Derive the ML-DSA-65 public key using section 3.2. The profile fixes this child for initial registration only. It MUST NOT be selected as the daily signing child. Other wallets retain their existing coordinate semantics. Daily ML-DSA-65 indices under this profile start at zero. Keys derived from one mnemonic share its backup and loss risks.
+
+For the English mnemonic consisting of 23 occurrences of `zoo` followed by `vote`, an empty passphrase and account zero, the SHA-256 digest of `0x04` followed by the origin public key is `6193e53011a1f0b911316ce808012fe29941de846c2bb7e8c4b5984d08a00b81`. Existing identities can be located offline using the historical public-key derivation even when new registrations are disabled. This does not permit signing with an unavailable scheme. See [client interoperability](https://github.com/neo-project/proposals/issues/249) for activation and authority checks.
+
 ## Rationale
 
 The domain label and fixed-width scheme and index fields let independent wallets reproduce the same seed without an extended public-key scheme. An account identifier or a receiving address is separate metadata. In particular, restoring a key does not identify a SmartAccount after key rotation.
