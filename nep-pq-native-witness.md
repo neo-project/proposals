@@ -197,7 +197,20 @@ For a threshold account resolve each selected member from the roster and apply t
 
 ### 4. Resource limits
 
-The extended 67,072-byte invocation limit applies only to eligible SmartAccount transaction witnesses at and after activation. Keep the 102,400-byte transaction limit and aggregate verification budget. A fixed-size encoding may fit an individual proof yet fail in a transaction with additional signers. Clients MUST price the complete transaction using live policy and simulate Application separately. Neither storage fees nor transaction byte fees are included in the verification cost below.
+Nodes MUST apply the following byte limits to transaction witnesses and the complete transaction (`REQ-SA-FEE-002`).
+
+| Field | Maximum | Scope |
+|---|---:|---|
+| InvocationScript | 1,024 B | Ordinary limit per witness, including before account activation |
+| SmartAccount invocation | 67,072 B | Only an eligible proxy transaction witness as defined below |
+| VerificationScript | 1,024 B | Per witness, including the 60 B proxy |
+| Serialized transaction | 102,400 B | All transaction fields, witnesses and length prefixes combined |
+
+For an invocation longer than 1,024 B, the candidate block MUST meet the account activation conditions and the service MUST be deployed in the committed parent state. The witness MUST use the exact [60 B proxy and single minimal push](https://github.com/neo-project/proposals/issues/256). Count the push opcode and its length field in the invocation size. Count the outer VarBytes prefix only in the serialized transaction. The extension does not apply to block headers or `ExtensiblePayload`.
+
+All witnesses, including a fee sponsor's, share `MaxVerificationGas` of **150,000,000 datoshi** (1.5 GAS). Compute `remaining = NetworkFee - size * FeePerByte - attributeFees` using the full serialized size and applicable policy. Nodes MUST reject a negative remainder. Otherwise the total verification budget is `min(remaining, MaxVerificationGas)`. Each additional signer consumes part of that same budget.
+
+Clients MUST price the complete transaction using live policy and simulate Application separately. The verification figures below exclude transaction byte fees, attribute fees and the `SystemFee` for execution and storage.
 
 ## Rationale
 
