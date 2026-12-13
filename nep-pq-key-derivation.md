@@ -18,7 +18,7 @@ Two implementations restoring the same mnemonic need the same byte order, domain
 
 ## Specification
 
-Related drafts pending NEP numbering: [Post-Quantum Native Verification Script](https://github.com/neo-project/proposals/issues/246).
+Related drafts pending NEP numbering: [Post-Quantum Signature Algorithms for Neo N3](https://github.com/neo-project/proposals/issues/246).
 
 The terms MUST, MUST NOT, SHOULD and MAY have the meanings in RFC 2119. The reference parameter set has `profileDigest = 66d442ce4b7a4ed554b69515413a15adbdc30da6840215094b4bc864777e36d6`. A shared fingerprint does not couple the activation heights.
 
@@ -126,7 +126,7 @@ Derived 32-byte `xi(schemeId, account, index)` outputs:
 | `07` | `1` | `0` | `1e50ea0823bb016da5d5132c91df39a6e41618616dae93adf6514ba43ae48187` |
 | `07` | `1` | `1` | `1da7a9de600f753641c7901a9659ac9e6a1ad695700cf3ad38e9e8cfbb4a8486` |
 
-Scheme `04` (`ML-DSA.KeyGen_internal`) from `xi(04, 0, 0)` produces a 1,952-byte public key with prefix `55a7128b697017918bdfc2430d8e5e292138abf0ea62c75f58938cafee5ae3d5`, `SHA256(pk) = 5ae25477e0a9fcae12f3785c58298a26678961d7ca3cc5f5e9633b90c51e3c61`, `keyHash = 67b8303b3b2d6d36a3a7a7d3ab39c4e35e575b1432d841a4990fb9f84f773fc7`, and Track A Base58Check address `NYu4LAN2eQexnjDUbVqMYLizhdqJjLhNt6`. Scheme `07` (`SLH-DSA-SHA2-128s-pure`) from `xi(07, 0, 0)` via `neo-pq-slh128s/v1` produces 32-byte public key `7952912b20e28324a404e7b198652dad6ed020dc88c065e8191a3aa40131a7bd`.
+Scheme `04` (`ML-DSA.KeyGen_internal`) from `xi(04, 0, 0)` produces a 1,952-byte public key with prefix `55a7128b697017918bdfc2430d8e5e292138abf0ea62c75f58938cafee5ae3d5`, `SHA256(pk) = 5ae25477e0a9fcae12f3785c58298a26678961d7ca3cc5f5e9633b90c51e3c61`, `keyHash = 67b8303b3b2d6d36a3a7a7d3ab39c4e35e575b1432d841a4990fb9f84f773fc7`, and single-key SmartAccount Base58Check address `NVZMmbUbGAkf3MKEmWF7VroMPtNdCE2VLQ`. Scheme `07` (`SLH-DSA-SHA2-128s-pure`) from `xi(07, 0, 0)` via `neo-pq-slh128s/v1` produces 32-byte public key `7952912b20e28324a404e7b198652dad6ed020dc88c065e8191a3aa40131a7bd`.
 
 ### TC-2. Unsupported inputs and backup modes
 
