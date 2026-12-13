@@ -12,7 +12,7 @@ Created: 2026-12-11
 
 This proposal defines how wallets, dApps and indexers use a SmartAccount across creation, custody changes and recovery. A wallet retains the account identifier and receiving address. A login verifier checks the current account state for each challenge.
 
-The proposal covers discovery, fee quotes, separate signing domains for ordinary and smart accounts, wallet protection labels, delegated sessions and pre-activation interoperability tests. These client rules do not change consensus.
+The proposal covers discovery, fee quotes, the four SmartAccount signing domains, wallet protection labels, delegated sessions and pre-activation interoperability tests. These client rules do not change consensus.
 
 ## Motivation
 
@@ -20,50 +20,37 @@ An invariant-address SmartAccount singleton creates subtle operational failure m
 
 1. **Invariant addresses hide rotations from naive verifiers and recovery flows:** Because `proxyAddress` never changes across `rotateCustody` or `finalizeRecovery` and `0x60 || keyHash32` has no reverse `keyHash -> accountId` index, restoring only a mnemonic on a spare device cannot locate rotated accounts without `(accountId, receivingAddress)` metadata, and dApp backends that cache initial login keys continue trusting retired keys.
 2. **Classic members in mixed M-of-N thresholds enable quiet downgrade:** A `2-of-3` threshold with 2 ECDSA keys and 1 ML-DSA-65 key allows classic attackers to satisfy the `2-of-3` quorum alone unless UIs explicitly enforce `N_classic < M`.
-3. **Out-of-band parameter tables drift:** Hardcoding scheme statuses, `H_SA` / `PostQuantumWitnessHeight`, or dynamic `storagePrice` values causes fee misquotes and silent downgrade attempts.
+3. **Out-of-band parameter tables drift:** Hardcoding scheme statuses, `H_SA`, or dynamic `storagePrice` values causes fee misquotes and silent downgrade attempts.
 4. **AI agents need stateful spend controls without reentrant hooks:** dApps and wallets deploying AI-agent session keys require standardized coordination with external `AgentPolicyGuard` contracts using `scopeMode = 2` (`CalledByGuard`) and `getTxSessionKey(accountId)` rather than ad-hoc witness conventions.
 
 ### Account examples (informative)
 
-A traditional account embeds a P-256 key in a 40 B single-signature script. A native post-quantum account commits to a scheme and key in a 39 B generic script. Both can pay directly and change address when the key changes. A SmartAccount binds an account ID in a 60 B proxy. It can start with ML-DSA-65 and keep its address through rotation. All three can pay their own GAS as `Signers[0]`. The generic template also supports ECDSA. Wallets can display the account type and active scheme separately. A post-quantum SmartAccount is a SmartAccount using post-quantum authorization. Moving an existing balance to a different address requires a transfer.
+A traditional single-signature account embeds a P-256 key in 40 bytes. Every new post-quantum account uses the 60-byte SmartAccount proxy from opening onward. Switching algorithms changes the registered authority while the receiving address stays fixed.
 
 ## Specification
 
-Related drafts pending NEP numbering: [Post-Quantum Native Verification Script](https://github.com/neo-project/proposals/issues/246), [SmartAccount Witness-First Native Account](https://github.com/neo-project/proposals/issues/247), [Post-Quantum Private Key Encryption](https://github.com/neo-project/proposals/issues/248), [NEP-6 Wallets for PQ and SmartAccount](https://github.com/neo-project/proposals/issues/257), [Post-Quantum Wallet Key Derivation](https://github.com/neo-project/proposals/issues/258).
+Related drafts pending NEP numbering: [Post-Quantum Signature Algorithms for Neo N3](https://github.com/neo-project/proposals/issues/246), [SmartAccount Witness-First Native Account](https://github.com/neo-project/proposals/issues/247), [Post-Quantum Private Key Encryption](https://github.com/neo-project/proposals/issues/248), [NEP-6 Wallets for PQ and SmartAccount](https://github.com/neo-project/proposals/issues/257), [Post-Quantum Wallet Key Derivation](https://github.com/neo-project/proposals/issues/258).
 
-The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **SHOULD**, **SHOULD NOT**, **RECOMMENDED**, **MAY**, and **OPTIONAL** in this document are to be interpreted as described in RFC 2119. The NEP-6 wallet extension defines the persistent file. This document defines runtime discovery, login and restore behavior. It inherits all consensus rules from `nep-pq-native-witness` and `nep-smartaccount` (including `profileDigest = 66d442ce4b7a4ed554b69515413a15adbdc30da6840215094b4bc864777e36d6`, `core20 = 8480150c393799ced53e53c5fa7e7d22f0c38d39`, the five consensus domains `Dnative`/`DsaTx`/`DsaAdmin`/`DsaGuardian`/`DsaMsg`, and `REQ-SA-*` anchors) plus `neo-pq-keystore` from `nep-pq-keystore`. It alters zero consensus rules or `profileDigest` fields.
+The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **SHOULD**, **SHOULD NOT**, **RECOMMENDED**, **MAY**, and **OPTIONAL** in this document are to be interpreted as described in RFC 2119. The NEP-6 wallet extension defines the persistent file. This document defines runtime discovery, login and restore behavior. It inherits all consensus rules from `nep-pq-native-witness` and `nep-smartaccount` (including `profileDigest = 66d442ce4b7a4ed554b69515413a15adbdc30da6840215094b4bc864777e36d6`, `core20 = 8480150c393799ced53e53c5fa7e7d22f0c38d39`, the four signing domains `DsaTx`/`DsaAdmin`/`DsaGuardian`/`DsaMsg`, and `REQ-SA-*` anchors) plus `neo-pq-keystore` from `nep-pq-keystore`. It alters zero consensus rules or `profileDigest` fields.
 
 ### 1. Live Protocol Discovery and Fee Quoting (`REQ-SA-ABI-007`, `REQ-SA-FEE-002`, `REQ-SA-ENC-005`)
 
-1. **Mandatory `getProtocolInfo()` & extensible scheme discovery:** Before building or signing Track B transactions or scoped-delegation/recovery admin payloads, clients MUST query read-only `SmartAccount.getProtocolInfo()`:
-   `[protocolVersion, networkMagic, genesisHash, core20, profileDigest, activationHeight, pqWitnessHeight, schemeStatuses, storagePrice, baseCpuUnits]`.
-   Clients MUST accept `schemeStatuses` lists containing `>= 7` ascending `[schemeId, status]` pairs (`0x01`–`0xFF`), resolve unknown or newly activated schemes (`>= 0x08`) on demand via read-only `SmartAccount.getSchemeInfo(schemeId)`, treat any unconfigured/unknown `schemeId > 7` fail-closed as `family = "Unknown"` (`isPostQuantum = false`) until explicitly backed by a validated client descriptor (never infer PQ trust from `schemeId > 7`), and fail closed if `protocolVersion != 1`, `core20` differs from `8480150c393799ced53e53c5fa7e7d22f0c38d39`, or `profileDigest` differs from `66d442ce4b7a4ed554b69515413a15adbdc30da6840215094b4bc864777e36d6`. Network/economic parameters (`activationHeight`, `pqWitnessHeight`, `storagePrice`, `Policy.GetMillisecondsPerBlock`) change dynamically without altering `profileDigest`.
-2. **Never cache `storagePrice` or assume static block time:** The ninth element `storagePrice` (index 8) comes from `Policy.GetStoragePrice` at the current snapshot. Clients MUST re-read it for the target inclusion height and MUST NOT embed `storagePrice` as a compile-time constant. For new threshold or recovery requests, clients MUST use the creation interval from `Policy.GetMillisecondsPerBlock` when available, with the core specification's fallback and independent per-parameter scaling. The current 40,320-block baselines yield `201,600` blocks at 3 s. Wallets MUST show BOTH exact `[readyHeight, endHeight]` heights and estimated wall-clock timestamps. For an existing record, keep the stored heights and refresh only the estimates when Policy changes.
+1. **Mandatory `getProtocolInfo()` & extensible scheme discovery:** Before building or signing SmartAccount transactions or scoped-delegation/recovery admin payloads, clients MUST query read-only `SmartAccount.getProtocolInfo()`:
+   `[protocolVersion, networkMagic, genesisHash, core20, profileDigest, activationHeight, schemeStatuses, storagePrice, baseCpuUnits]`.
+   Clients MUST accept `schemeStatuses` lists containing `>= 7` ascending `[schemeId, status]` pairs (`0x01`–`0xFF`), resolve unknown or newly activated schemes (`>= 0x08`) on demand via read-only `SmartAccount.getSchemeInfo(schemeId)`, treat any unconfigured/unknown `schemeId > 7` fail-closed as `family = "Unknown"` (`isPostQuantum = false`) until explicitly backed by a validated client descriptor (never infer PQ trust from `schemeId > 7`), and fail closed if `protocolVersion != 1`, `core20` differs from `8480150c393799ced53e53c5fa7e7d22f0c38d39`, or `profileDigest` differs from `66d442ce4b7a4ed554b69515413a15adbdc30da6840215094b4bc864777e36d6`. Network/economic parameters (`activationHeight`, `storagePrice`, `Policy.GetMillisecondsPerBlock`) change dynamically without altering `profileDigest`.
+2. **Never cache `storagePrice` or assume static block time:** The ninth element `storagePrice` (index 7) comes from `Policy.GetStoragePrice` at the current snapshot. Clients MUST re-read it for the target inclusion height and MUST NOT embed `storagePrice` as a compile-time constant. For new threshold or recovery requests, clients MUST use the creation interval from `Policy.GetMillisecondsPerBlock` when available, with the core specification's fallback and independent per-parameter scaling. The current 40,320-block baselines yield `201,600` blocks at 3 s. Wallets MUST show BOTH exact `[readyHeight, endHeight]` heights and estimated wall-clock timestamps. For an existing record, keep the stored heights and refresh only the estimates when Policy changes.
    - For next-block timing, clients SHOULD read `LedgerContract.currentIndex()` in the same read-only invocation as the pending record. Check the account epoch and the relevant roster or guardian generation first. With configured guardians for recovery, the next block meets the time condition iff `h < endHeight && h + 1 >= readyHeight`. Check the upper bound before adding one. This indication does not promise inclusion or authorization. A confirmed tip at `endHeight` is inside the historical window but leaves no eligible future block.
-3. **Three-layer track gating, `CalculateNetworkFee`/`invokescript`, and no silent fallback:** Track B calls MUST NOT dispatch when discovery is unavailable, when `activationHeight < 0` or below `activationHeight` (`H_SA`); Track A unified witnesses work independently whenever `pqWitnessHeight != null && NextBlockIndex >= pqWitnessHeight` (even if `SmartAccountEnabled == false`). When the singleton is unavailable, Track A clients MUST use independently verified network settings. Neither track requires the other to activate first. Wallets MUST parse exact witness byte lengths (`102`, `5,268`, `33,096`, `62,854`, and `0x04` threshold genesis), quote opcode-inclusive verification fees via RPC `CalculateNetworkFee` (supporting unsigned `ModeThreshold` worst-case subquorum sizing) and `invokescript` pre-execution, and MUST NEVER fall back silently to ECDSA (`01`/`02`) when a PQ scheme fails pre-flight checks.
+3. **Activation and fees.** Before dispatch, check the configured network and `H_SA` against the next block. If the service is unavailable or inactive, stop and explain why. Use `CalculateNetworkFee` with a correctly sized witness and `invokescript` for Application costs. Never silently substitute a classical algorithm.
 
 ### 2. Off-Chain Authentication & Message Signing (`REQ-SA-WALLET-003`, `REQ-SA-ABI-008`)
 
-#### 2.1 Track A Off-Chain Digest `Dmsg` (`neo-native-msg/v1`)
-
-For ordinary Track A accounts without `SmartAccount` proxy contracts, off-chain signing MUST construct `Dmsg`:
-
-```text
-Dmsg = SHA256( LE32(networkMagic) || U8(17) || UTF8("neo-native-msg/v1")
-               || U8(schemeId) || U32BE(appIdLen) || appId(UTF-8) || message )
-```
-
-- `appId` MUST be a non-empty UTF-8 domain identifier of `1..256` bytes.
-- `Dmsg` sits strictly outside the five consensus domains (`Dnative`, `DsaTx`, `DsaAdmin`, `DsaGuardian`, `DsaMsg`) and MUST NEVER be accepted by any on-chain `VerificationScript`.
-- Off-chain Track A verifiers reconstruct `Dmsg` from their own `networkMagic` and `appId`, check `SHA256(U8(schemeId) || publicKey) == C` from the address's 39-byte script, and reject legacy unprefixed hashes.
-
-#### 2.2 Track B dApp Login & `SmartAccount.verifyMessage` (`REQ-SA-ABI-008`, `REQ-SA-WALLET-003`)
+#### 2.1 dApp Login & `SmartAccount.verifyMessage` (`REQ-SA-ABI-008`, `REQ-SA-WALLET-003`)
 
 For any `SmartAccount` receiving address (`proxyAddress`), off-chain login and smart-contract signature authentication MUST follow three mandatory rules:
 
 1. **No static public-key pinning:** Verifiers MUST NOT cache a SmartAccount's initial `publicKey` or `keyHash` from past logins.
 2. **Live `getAccount` + `DsaMsg` binding:** Verifiers MUST resolve `accountId` (on-chain via `getAccountAddress(accountId) == proxyAddress` or `0x11` storage inspection; off-chain via `0x11` reverse lookup / `getscript` / `proxyScript` decoding) and query live `getAccount(accountId)` to confirm current `custodyKeyHash`, `mode`, `epoch`, and `rosterGen` at verification time. The challenge payload MUST commit to `(networkMagic, accountId, epoch, rosterGen)`, ensuring any `rotateCustody` (`epoch += 1`), `applyThreshold` (`rosterGen += 1, epoch += 1`), or `finalizeRecovery` immediately invalidates stale sessions.
-3. **Contract verification via `verifyMessage`:** dApps and Neo N3 contracts SHOULD verify Track B signatures by calling read-only `SmartAccount.verifyMessage(accountId, appDomain, payloadHash, proof)` (`DsaMsg` 134 B preimage), which enforces full custody/quorum authority under active `mode` (`0x00` in Mode 0, `0x02` in Mode 1), strictly rejects `0x01` bootstrap and `0x03` session keys, binds live `(epoch, rosterGen)`, and checks `1 <= len(appDomain) <= 256`.
+3. **Contract verification via `verifyMessage`:** dApps and Neo N3 contracts SHOULD verify SmartAccount signatures by calling read-only `SmartAccount.verifyMessage(accountId, appDomain, payloadHash, proof)` (`DsaMsg` 134 B preimage), which enforces full custody/quorum authority under active `mode` (`0x00` in Mode 0, `0x02` in Mode 1), strictly rejects `0x01` bootstrap and `0x03` session keys, binds live `(epoch, rosterGen)`, and checks `1 <= len(appDomain) <= 256`.
 
 ### 3. Post-Rotation Backup, Spare-Device Rebinding, and Discovery (`REQ-SA-WALLET-002`)
 
@@ -144,7 +131,7 @@ On rotation keep the identity binding, verify the new epoch and select the signe
 
 #### 4.1 Post-Quantum Quorum Completeness Labeling (`REQ-SA-WALLET-004`)
 
-Wallets and explorers MUST distinguish custody and recovery requirements from the algorithms used by scoped sessions. The reference SDK reports the following `pqSecurityLevel` values, in descending priority:
+Wallets and explorers MUST distinguish custody and recovery requirements from the algorithms used by scoped sessions. The reference SDK selects a summary value for `pqSecurityLevel` in the following order. The order resolves display precedence. It does not rank unlike properties by strength.
 
 | Level | Meaning |
 |---|---|
@@ -153,6 +140,8 @@ Wallets and explorers MUST distinguish custody and recovery requirements from th
 | `pq_required` | Every effective custody quorum and every configured recovery quorum requires an active PQ key. |
 | `pq_supported` | Active PQ participation is available but protected authority has not been established. |
 | `classic_only` | No active PQ participation is established for the current authority. |
+
+Report the active authority, recovery quorum, scoped delegations, pending changes and validator consensus separately. Where eligibility is known, let V count eligible signers and Q count confirmed active PQ signers among them. If V is below M report the quorum as unavailable. Otherwise `max(0, M - (V - Q))` is the minimum number of active PQ signatures in any such quorum. Apply the same calculation to confirmed active classical signers independently. Unknown families and retiring keys count towards neither confirmed group. This diagnostic MUST NOT relax the label requirements below.
 
 The following rules govern the account label:
 
@@ -179,8 +168,8 @@ The following rules govern the account label:
 | `0x07` | `CancelRecovery` | `rid32` (verbatim `DsaGuardian` recovery `rid32`, no `expiryBlock` or `guardianGen` field in `DsaAdmin`) | `(epoch, rosterGen)` + `rid32` |
 | `0x08` | `RevokeAllSessions` | `SHA256(LE32(expiryBlock) \|\| BE64(sessionEpoch))` | `(epoch, rosterGen, sessionEpoch)` |
 - **Explicit UX boundaries & legacy migration (`REQ-SA-TX-004`):**
-  - Track A and legacy classical ECDSA/Multisig N3 accounts carry **no** on-chain key rotation or original-address migration (`MUST NOT` preserve the old address); moving into a PQ Track A address or Track B SmartAccount (including `0x04` threshold genesis vaults) requires an atomic asset/vote transfer script with explicit confirmation.
-  - Track B accounts with `mode == 0` and unconfigured `0x5A` guardians have no independent recovery path if the sole custody key is lost; wallets MUST display `"No independent recovery: losing the only key may permanently lose access to the account."` without preselection.
+  - Legacy classical ECDSA/Multisig N3 accounts carry **no** on-chain key rotation or original-address migration (`MUST NOT` preserve the old address); moving into SmartAccount (including `0x04` threshold genesis vaults) requires an atomic asset/vote transfer script with explicit confirmation.
+  - SmartAccount accounts with `mode == 0` and unconfigured `0x5A` guardians have no independent recovery path if the sole custody key is lost; wallets MUST display `"No independent recovery: losing the only key may permanently lose access to the account."` without preselection.
 
 #### Showing overlapping requests
 
@@ -213,6 +202,10 @@ Prior to mainnet activation, wallet, SDK, indexer, and node teams MUST jointly p
 2. **Drill 2 (Large-threshold full-stack stress):** Execute `4-of-5` and launch-mandatory `10-of-10` ML-DSA-65 (`33,096` B Inv, `80,609,802` datoshi at `F=300,000`) full-stack flows from offline/hardware signer -> RPC -> mempool anti-DoS -> consensus block -> indexer decode; run `8-of-10` SLH-DSA-SHA2-128s (`07`) and `9-of-10` UOV (`03`) / Falcon (`06`) boundary stress as mandatory pre-activation promotion gates before activating those `Reserved (0)` schemes.
 3. **Drill 3 (Spare-device seed recovery):** Restore a rotated SmartAccount on a clean device solely from BIP39 mnemonic + non-secret `(accountId, receivingAddress)` (or `receivingAddress` -> `0x11` `resolveAccountIdFromReceivingAddress` + `meta.derivation` / bounded scan), verify via live `getAccount`, and authorize an on-chain spend to a whitelisted recipient.
 
+### Returning to one controller
+
+For `M=0, N=1` the proposed member array MUST contain exactly the incumbent `custodyKeyHash`. Show its scheme and full hash, the existing live quorum, and the execution window. Compare against current threshold-mode state at proposal and before execution. Reject the old empty target. To select a different key first rotate custody, then reload the new epoch and obtain fresh approval. Cancelling the return does not cancel the previous rotation. A single-key account has no active roster after execution. Clearing guardians continues to use an empty guardian array.
+
 ## Rationale
 
 Wallets can recognize the proxy by its complete 60-byte template, including the read-only call, method, native target and argument order. The name `verify` alone does not identify a SmartAccount. For a fee estimate, include both the verification script and the expected proof push. The invocation lengths in this draft exclude the verification script and the two outer length prefixes. The transaction payer is the first signer and may differ from the account authorizing a call.
@@ -227,12 +220,8 @@ Purely additive Layer-2 client and contract integration conventions. Classical E
 
 All digests below match `protocol/vectors.json` and reference client tests.
 
-### TC-1: Track A Off-Chain `Dmsg` (`107` B) vs. Track B `DsaMsg` (`134` B)
+### TC-1: Off-chain `DsaMsg` (134 B)
 
-- **`Dmsg` (`107` B preimage, `appId = "wallet.example.org"`, `message = "Sign in to Example: nonce=8f3a2b, expires=2026-12-11T12:00:00Z"`):**
-  - Test magic (`168496141`), scheme `04`: `ae80040defee06041b260051e7942f888096b85bc3e20daf9b578ec93ce8b34d`
-  - Test magic (`168496141`), scheme `01`: `f071f737f38baf0affe2a4347d1028987188ec9c7e825bf15563b80ff98a76a9`
-  - Mainnet (`860833102`), scheme `04`: `7608bf95fe2bb0a694e89fccbd57a258e164ba2803ce26abd5d3c28b49ed73bd`
 - **`DsaMsg` (`134` B preimage, `protocol/vectors.json`, mainnet `860833102`, `epoch = 1`, `rosterGen = 0`, `appDomain = "app.neo.org"`, `payloadHash = 00..1f`):**
   - `appDomainSha256Hex`: `48215797aa3414d2ce974cc4667c753819a88b1b6935f60a2c43caaccbfea1c2`
   - `DsaMsg.digestHex`: `76c92f62a557d6fa9d6b0869ae89bcdebb7761cb69badba86d68f460e90804ae`
