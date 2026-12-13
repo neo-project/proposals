@@ -16,6 +16,10 @@ This proposal defines the verification script for a Neo N3 SmartAccount. It maps
 
 A wallet must be able to derive a receiving address offline, and an indexer must be able to recognize a proxy without guessing from a method name. A user who rotates a key needs the same address after the change. These tasks depend on the script bytes, even for tools that never create a proof.
 
+### One script for post-quantum and programmable accounts (informative)
+
+A wallet can offer one creation flow. Use this same 60-byte script from the first ML-DSA-65 payment through key rotation, threshold changes and scoped sessions. The algorithm registry and SmartAccount suffice. A new network may leave `PostQuantumWitnessHeight` unset. The separate 39-byte verification script is optional for registration-free accounts and cannot be converted in place.
+
 ## Specification
 
 Related drafts pending NEP numbering: [Post-Quantum Native Verification Script](https://github.com/neo-project/proposals/issues/246).
@@ -59,6 +63,10 @@ Execution leaves the proof on the stack before the proxy pushes the account iden
 The service requires a configured `HF_PostQuantum` and `SmartAccountEnabled` set to true (the default). The effective height is `H_SA = SmartAccountActivationHeight ?? HF_PostQuantum`. An explicit height MUST be at least `HF_PostQuantum`. If the service is disabled, omit `SmartAccountActivationHeight`. It can be active without `PostQuantumWitnessHeight`. The extended 67,072-byte invocation ceiling applies to this template only for eligible transactions at or above the account activation height. The 102,400-byte transaction limit and aggregate verification budget apply separately. The ordinary signature proposal specifies the common limits.
 
 A serialized witness has two VarBytes fields. Include the invocation and its length prefix, then the one-byte verification length `3c` and the 60 script bytes. Neither length prefix enters the address hash.
+
+### Address continuity example (informative)
+
+Let `I` be the ID of a single-key opening. The wallet stores the network, `I` and the address derived from the 60-byte script. After changing custody from key K1 to K2, rebuild that script with `I`. Its bytes and script hash are identical before and after rotation. The current authority determines which signature the native verifier accepts. Replacing `I` with an identifier derived from K2 would select another identity. The ordinary 39-byte script binds a different account even if its initial public key matches K1.
 
 ## Rationale
 
