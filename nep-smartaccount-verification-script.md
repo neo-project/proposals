@@ -18,11 +18,13 @@ A wallet must be able to derive a receiving address offline, and an indexer must
 
 ### One script for post-quantum and programmable accounts (informative)
 
-A wallet can offer one creation flow. Use this same 60-byte script from the first ML-DSA-65 payment through key rotation, threshold changes and scoped sessions. The algorithm registry and SmartAccount suffice. A new network may leave `PostQuantumWitnessHeight` unset. The separate 39-byte verification script is optional for registration-free accounts and cannot be converted in place.
+A wallet can offer one creation flow. Use this same 60-byte script from the first ML-DSA-65 payment through key rotation, threshold changes and scoped sessions. The algorithm registry and SmartAccount suffice.
 
 ## Specification
 
-Related drafts pending NEP numbering: [Post-Quantum Native Verification Script](https://github.com/neo-project/proposals/issues/246).
+The permanent receiving address (`REQ-SA-IDENT-004`) follows from a single script (`REQ-SA-NATIVE-001`). Supply exactly one minimal push of the proof (`REQ-SA-NATIVE-002`). All transaction signatures use `DsaTx` (`REQ-SA-NATIVE-003`). For an existing account, resolve the authorized key and scheme from live state (`REQ-SA-NATIVE-004`).
+
+Related drafts pending NEP numbering: [Post-Quantum Signature Algorithms for Neo N3](https://github.com/neo-project/proposals/issues/246).
 
 The terms MUST, MUST NOT, SHOULD and MAY have the meanings in RFC 2119. The reference parameter set has `profileDigest = 66d442ce4b7a4ed554b69515413a15adbdc30da6840215094b4bc864777e36d6`. A shared fingerprint does not couple the activation heights.
 
@@ -60,13 +62,15 @@ Execution leaves the proof on the stack before the proxy pushes the account iden
 
 ### 4. Activation and size accounting
 
-The service requires a configured `HF_PostQuantum` and `SmartAccountEnabled` set to true (the default). The effective height is `H_SA = SmartAccountActivationHeight ?? HF_PostQuantum`. An explicit height MUST be at least `HF_PostQuantum`. If the service is disabled, omit `SmartAccountActivationHeight`. It can be active without `PostQuantumWitnessHeight`. The extended 67,072-byte invocation ceiling applies to this template only for eligible transactions at or above the account activation height. The 102,400-byte transaction limit and aggregate verification budget apply separately. The ordinary signature proposal specifies the common limits.
+The service requires a configured `HF_PostQuantum` and `SmartAccountEnabled` set to true (the default). The effective height is `H_SA = SmartAccountActivationHeight ?? HF_PostQuantum`. An explicit height MUST be at least `HF_PostQuantum`. If the service is disabled, omit `SmartAccountActivationHeight`. The extended 67,072-byte invocation ceiling applies to this template only for eligible transactions at or above the account activation height. The 102,400-byte transaction limit and aggregate verification budget apply separately.
+
+For transactions, nodes MUST also find the native service in the committed parent state. When H_SA first deploys it during OnPersist, H_SA+1 is the earliest candidate with that deployment in its parent. Check the actual deployment and configured height, including on genesis-initialized networks.
 
 A serialized witness has two VarBytes fields. Include the invocation and its length prefix, then the one-byte verification length `3c` and the 60 script bytes. Neither length prefix enters the address hash.
 
 ### Address continuity example (informative)
 
-Let `I` be the ID of a single-key opening. The wallet stores the network, `I` and the address derived from the 60-byte script. After changing custody from key K1 to K2, rebuild that script with `I`. Its bytes and script hash are identical before and after rotation. The current authority determines which signature the native verifier accepts. Replacing `I` with an identifier derived from K2 would select another identity. The ordinary 39-byte script binds a different account even if its initial public key matches K1.
+Let `I` be the ID of a single-key opening. The wallet stores the network, `I` and the address derived from the 60-byte script. After changing custody from key K1 to K2, rebuild that script with `I`. Its bytes and script hash are identical before and after rotation. The current authority determines which signature the native verifier accepts. Replacing `I` with an identifier derived from K2 would select another identity.
 
 ## Rationale
 
@@ -74,7 +78,9 @@ A constant target and method let clients recognize one specific use of the [gene
 
 ## Backwards Compatibility
 
-This text extracts the existing SmartAccount template without changing a byte. An ordinary 39-byte native verification script remains a separate account. Existing single-signature, multisignature and deployed-contract signers keep their own rules. No funds, allowances or registrations move between addresses. Recognition does not activate a network feature.
+Existing traditional accounts retain their original scripts. All newly created SmartAccount identities, including post-quantum ones, use this script. A change of signing policy or algorithm requires no change to the verification script.
+
+Future implementations MUST preserve the v1 entry point for existing addresses. Keep the exact script, native target, method bytes, argument order, read-only flags and single Boolean return. Upgrades may change internal storage and add explicitly activated proof variants. They MUST preserve the meaning of each historical proof at its original height. A release must not rederive the account identifier from a replacement key.
 
 ## Test Cases
 
