@@ -23,6 +23,10 @@ An invariant-address SmartAccount singleton creates subtle operational failure m
 3. **Out-of-band parameter tables drift:** Hardcoding scheme statuses, `H_SA` / `PostQuantumWitnessHeight`, or dynamic `storagePrice` values causes fee misquotes and silent downgrade attempts.
 4. **AI agents need stateful spend controls without reentrant hooks:** dApps and wallets deploying AI-agent session keys require standardized coordination with external `AgentPolicyGuard` contracts using `scopeMode = 2` (`CalledByGuard`) and `getTxSessionKey(accountId)` rather than ad-hoc witness conventions.
 
+### Account examples (informative)
+
+A traditional account embeds a P-256 key in a 40 B single-signature script. A native post-quantum account commits to a scheme and key in a 39 B generic script. Both can pay directly and change address when the key changes. A SmartAccount binds an account ID in a 60 B proxy. It can start with ML-DSA-65 and keep its address through rotation. All three can pay their own GAS as `Signers[0]`. The generic template also supports ECDSA. Wallets can display the account type and active scheme separately. A post-quantum SmartAccount is a SmartAccount using post-quantum authorization. Moving an existing balance to a different address requires a transfer.
+
 ## Specification
 
 Related drafts pending NEP numbering: [Post-Quantum Native Verification Script](https://github.com/neo-project/proposals/issues/246), [SmartAccount Witness-First Native Account](https://github.com/neo-project/proposals/issues/247), [Post-Quantum Private Key Encryption](https://github.com/neo-project/proposals/issues/248), [NEP-6 Wallets for PQ and SmartAccount](https://github.com/neo-project/proposals/issues/257), [Post-Quantum Wallet Key Derivation](https://github.com/neo-project/proposals/issues/258).
@@ -34,7 +38,8 @@ The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **
 1. **Mandatory `getProtocolInfo()` & extensible scheme discovery:** Before building or signing Track B transactions or scoped-delegation/recovery admin payloads, clients MUST query read-only `SmartAccount.getProtocolInfo()`:
    `[protocolVersion, networkMagic, genesisHash, core20, profileDigest, activationHeight, pqWitnessHeight, schemeStatuses, storagePrice, baseCpuUnits]`.
    Clients MUST accept `schemeStatuses` lists containing `>= 7` ascending `[schemeId, status]` pairs (`0x01`–`0xFF`), resolve unknown or newly activated schemes (`>= 0x08`) on demand via read-only `SmartAccount.getSchemeInfo(schemeId)`, treat any unconfigured/unknown `schemeId > 7` fail-closed as `family = "Unknown"` (`isPostQuantum = false`) until explicitly backed by a validated client descriptor (never infer PQ trust from `schemeId > 7`), and fail closed if `protocolVersion != 1`, `core20` differs from `8480150c393799ced53e53c5fa7e7d22f0c38d39`, or `profileDigest` differs from `66d442ce4b7a4ed554b69515413a15adbdc30da6840215094b4bc864777e36d6`. Network/economic parameters (`activationHeight`, `pqWitnessHeight`, `storagePrice`, `Policy.GetMillisecondsPerBlock`) change dynamically without altering `profileDigest`.
-2. **Never cache `storagePrice` or assume static block time:** The ninth element `storagePrice` (index 8) comes from `Policy.GetStoragePrice` at the current snapshot. Clients MUST re-read it for the target inclusion height and MUST NOT embed `storagePrice` as a compile-time constant. Clients computing threshold or recovery deadlines off-chain MUST read `Policy.GetMillisecondsPerBlock` (scaling all 4 timelock constants via `effectiveBlocks = max(40320, ceil(40320 * 15000 / msPerBlock))`, i.e., `201,600` blocks at a 3 s interval) and display BOTH exact `[readyHeight, endHeight]` block heights and estimated wall-clock timestamps.
+2. **Never cache `storagePrice` or assume static block time:** The ninth element `storagePrice` (index 8) comes from `Policy.GetStoragePrice` at the current snapshot. Clients MUST re-read it for the target inclusion height and MUST NOT embed `storagePrice` as a compile-time constant. For new threshold or recovery requests, clients MUST use the creation interval from `Policy.GetMillisecondsPerBlock` when available, with the core specification's fallback and independent per-parameter scaling. The current 40,320-block baselines yield `201,600` blocks at 3 s. Wallets MUST show BOTH exact `[readyHeight, endHeight]` heights and estimated wall-clock timestamps. For an existing record, keep the stored heights and refresh only the estimates when Policy changes.
+   - For next-block timing, clients SHOULD read `LedgerContract.currentIndex()` in the same read-only invocation as the pending record. Check the account epoch and the relevant roster or guardian generation first. With configured guardians for recovery, the next block meets the time condition iff `h < endHeight && h + 1 >= readyHeight`. Check the upper bound before adding one. This indication does not promise inclusion or authorization. A confirmed tip at `endHeight` is inside the historical window but leaves no eligible future block.
 3. **Three-layer track gating, `CalculateNetworkFee`/`invokescript`, and no silent fallback:** Track B calls MUST NOT dispatch when discovery is unavailable, when `activationHeight < 0` or below `activationHeight` (`H_SA`); Track A unified witnesses work independently whenever `pqWitnessHeight != null && NextBlockIndex >= pqWitnessHeight` (even if `SmartAccountEnabled == false`). When the singleton is unavailable, Track A clients MUST use independently verified network settings. Neither track requires the other to activate first. Wallets MUST parse exact witness byte lengths (`102`, `5,268`, `33,096`, `62,854`, and `0x04` threshold genesis), quote opcode-inclusive verification fees via RPC `CalculateNetworkFee` (supporting unsigned `ModeThreshold` worst-case subquorum sizing) and `invokescript` pre-execution, and MUST NEVER fall back silently to ECDSA (`01`/`02`) when a PQ scheme fails pre-flight checks.
 
 ### 2. Off-Chain Authentication & Message Signing (`REQ-SA-WALLET-003`, `REQ-SA-ABI-008`)
@@ -104,6 +109,37 @@ Wallets MAY implement `neo-sa-origin/v1` for new single-key accounts. Use the [d
 
 **Origin and scheme lifecycle.** After rotation the opening child has no implicit authority. Check any roles granted separately. Loss of the mnemonic or root affects other children derived from it. If ML-DSA-65 itself loses trust, wallets SHOULD suspend new openings and grants relying on it and review current custody, quorums, guardians and sessions. Rotating within the same scheme does not remove this dependency. Retiring is not an emergency freeze. Existing credentials can still verify under the network rules. This profile introduces no emergency override or guaranteed recovery.
 
+#### 3.2 One account through the payment lifecycle (informative)
+
+A wallet can offer one payment action for an account on a pinned network. A tagged initial key and the original account ID select different stages of that same account. The user need not switch accounts or remember the scheme number. Signing still requires the applicable authority and user consent.
+
+```mermaid
+flowchart TD
+    A["Selected SmartAccount on a pinned network"] --> B["Check original ID, proxy and live state"]
+    B --> C{"Confirmed state"}
+    C -->|New local identity, no pending opening| D["Single-key opening proof 0x01"]
+    C -->|Registered Mode 0| E["Resolve the current key and epoch"]
+    C -->|Registered Mode 1| F["Collect the current roster quorum"]
+    C -->|Unknown or inconsistent| G["Stop and reconcile"]
+    D --> H["Open alone or include the first payment"]
+    E --> I["Single-key proof 0x00"]
+    F --> J["Threshold proof 0x02"]
+    H --> K["Review fees and scope, sign and submit"]
+    I --> K
+    J --> K
+    K --> L["Check execution and expected events at the same address"]
+```
+
+The diagram shows owner payments. Direct threshold creation (`0x04`) and session spending (`0x03`) have their own proof rules. A missing RPC response or an unresolved opening transaction does not establish absence. A known account that cannot be found requires reconciliation.
+
+**Direct threshold opening cost (informative).** Check the recurring `0x02` quorum, the complete `0x04` witness and transaction limits, and the Application budget separately. For `N` members and the subset `U` missing from the key registry, fresh storage is `165 + 32*N + sum(38 + publicKeyLength[i] for i in U)` bytes. Multiply by the current storage price, then include execution, any trailing calls and a budget margin. Check the declared system fee against the target deployment's block policy. Verification gas and network fees have separate limits and pricing.
+
+Ten new ML-DSA-65 members require 20.385 GAS for storage alone at 100,000 datoshi per byte. On a deployment with a 20 GAS block system fee limit, an existing payer can register a subset in an earlier transaction. Confirm each registered scheme and public key, then reprice before signing. Pre-registration alone creates no account and grants no authority. The opening still includes all N public keys and M signatures. The first payer and the number of prior registrations are deployment choices.
+
+For a combined opening and GAS payment, append the transfer from the proxy with `ASSERT`. Display the fee payer, transfer amount and total declared fees, including the cost of first registration. For self-payment compare the proxy balance with the amount plus both fees. Verify the intended transaction's successful Application execution. Check the matching `AccountCreated` event, current authority and the expected native GAS `Transfer` from the proxy, including recipient and amount. The creation event alone cannot establish payment. Reconcile ambiguous results before retrying.
+
+On rotation keep the identity binding, verify the new epoch and select the signer matching current authority. Do not derive an account from the replacement key. Requiring a new signature or a quorum can change the approval flow without a change of receiving address. A wallet may implement this routing locally. This example adds no consensus rule or required SDK method.
+
 ### 4. Client Transaction, Admin Governance & Confirmation UX (`REQ-SA-WALLET-004`, `REQ-SA-TX-002`)
 
 #### 4.1 Post-Quantum Quorum Completeness Labeling (`REQ-SA-WALLET-004`)
@@ -146,6 +182,16 @@ The following rules govern the account label:
   - Track A and legacy classical ECDSA/Multisig N3 accounts carry **no** on-chain key rotation or original-address migration (`MUST NOT` preserve the old address); moving into a PQ Track A address or Track B SmartAccount (including `0x04` threshold genesis vaults) requires an atomic asset/vote transfer script with explicit confirmation.
   - Track B accounts with `mode == 0` and unconfigured `0x5A` guardians have no independent recovery path if the sole custody key is lost; wallets MUST display `"No independent recovery: losing the only key may permanently lose access to the account."` without preselection.
 
+#### Showing overlapping requests
+
+Read `getAccount` and `getRecovery` at a common height. Show the proposed quorum and the recovery target separately, with their IDs, ready heights and end heights. If the snapshot changes during review, refresh the affected values and ask for confirmation again. A request past its end height can still occupy its slot.
+
+- Before rotation, list both records that would be cancelled. In Mode 1 label the new key as fallback custody. The existing quorum continues to authorize payments.
+- Before applying a proposal, show the recovery request that would be lost. Before finalizing recovery, show the pending proposal and the active quorum that would be removed.
+- Cancelling just one request leaves the other in place. Cancelling a threshold proposal advances `rosterGen` and invalidates existing sessions. Cancelling recovery alone leaves those sessions unchanged.
+
+Both execution calls take only `accountId`. They resolve the pending record at execution time. A preview cannot reserve a request ID. After confirmation, check the execution result and event IDs, then refresh both records, the active mode and the grants. If another operation took effect first, show the current state before offering a new action.
+
 ### 5. Layer-2 AI-Agent `AgentPolicyGuard` Interop Convention (`REQ-SA-SESSION-001` .. `002`)
 
 External stateful policy contracts (daily GAS spend limits, token/DEX allowlists, recipient restrictions, slippage bounds) compose with `SmartAccount` without modifying Layer-1 core code or adding callbacks:
@@ -153,7 +199,11 @@ External stateful policy contracts (daily GAS spend limits, token/DEX allowlists
 1. Account owner grants an AI-agent session key via `grantSessionKey` with `scopeMode = 2` (`CalledByGuard`), `allowedContract = guardHash` (`!= 00*20, != core20, != proxyAddress`), bounded `validUntilBlock`, and hard fee cap `maxFeePerTx`.
 2. Agent constructs a `Transaction` placing the `AgentPolicyGuard` invocation before downstream asset transfers, setting the SmartAccount proxy signer scope to `WitnessScope.WitnessRules` enforcing `CalledByContract(guardHash)` on every `Allow` path—optionally tightened with per-transaction least-privilege conditions such as `[Deny(ScriptHash(NEO)), Allow(And(CalledByContract(guardHash), ScriptHash(GAS)))]` or `Group(...)` restrictions (`WitnessCondition` depth `< 3`, max `16` rules). Similarly, `scopeMode = 1` (`DirectContract`) agents MAY narrow `CustomContracts` using `WitnessRules` proving `ScriptHash(allowedContract)` on every `Allow` path (e.g., `Allow(And(ScriptHash(target), CalledByEntry))`).
 3. `AgentPolicyGuard` calls read-only `SmartAccount.getTxSessionKey(accountId)` (which enforces live snapshot session liveness—faulting with `SA_SESSION_NOT_FOUND` if the `0x03` session was revoked mid-tx/mid-block—requires `CallingScriptHash == session.AllowedContract`, and charges `baseCpuUnits + verificationCpuUnits` to `SystemFee`) to retrieve the authenticated 32-byte `sessionKeyHash` for the current `tx`, rejects `Null`, atomically checks and updates its per-session policy state (daily spend quota, whitelist, slippage), and invokes target asset contracts triggering `Runtime.CheckWitness(proxyAddress)` (which independently re-checks live session liveness in the snapshot).
-4. On agent compromise, the owner executes `revokeSessionKey` or O(1) kill-switch `revokeAllSessions` (incrementing `sessionEpoch`), immediately invalidating all in-flight session witnesses.
+4. To end one delegation, call `revokeSessionKey`. This affects only that session. To end all delegations, call `revokeAllSessions`. It increments `sessionEpoch` in O(1). Neither operation changes the account address.
+
+A client reading `getSessionKey` should distinguish the current record from permission to transact. Compare the planned inclusion height and the transaction's own expiry against the returned deadline. A null result can represent an occupied, revoked slot. For example, a grant through block 150 remains visible at block 151 until revoked or invalidated. Revoking it makes the query return null, but the same key cannot be granted again in that generation. Offer a different key to replace a single delegation. Explain the effect on other sessions before suggesting a global revocation.
+
+For multiple session signers, compare the final transaction-wide network fee plus system fee against the smallest applicable cap. Equality is allowed. An estimate from an incomplete witness set cannot establish the final fee.
 
 ### 6. Pre-Mainnet Operational Drills (`REQ-SA-GATE-001`)
 
@@ -212,6 +262,14 @@ All digests below match `protocol/vectors.json` and reference client tests.
 ### TC-4: `profileDigest` Pin & Operational Gate Readiness
 
 All client verification harnesses MUST assert `profileDigest == 66d442ce4b7a4ed554b69515413a15adbdc30da6840215094b4bc864777e36d6` and pass all three `REQ-SA-GATE-001` drills prior to production use.
+
+### TC-5. One address before and after rotation
+
+Open a single-key account and transfer one unit of GAS in the same transaction. Verify both events, Mode 0 and epoch 1. Register a distinct eligible replacement key, execute an authorized rotation with its acceptance signature and verify epoch 2. Send a second payment. The original account ID, proxy bytes and receiving address match in all three transactions. The second payment uses the replacement key. A log containing only creation, a wrong recipient or two outgoing transfers cannot confirm the single payment in section 3.2. An unavailable state query cannot trigger another opening.
+
+### TC-6. Two pending requests
+
+Prepare a rotation while both records exist. Check that the confirmation lists both cancellations. Cancel recovery separately and refresh the preview. Only the threshold cancellation should remain. After rotation, confirm that the receiving address is unchanged and the wallet stops offering previous sessions.
 
 ## Implementations
 
