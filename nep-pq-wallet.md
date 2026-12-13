@@ -11,7 +11,7 @@ Requires: 6
 
 ## Abstract
 
-This proposal extends a [NEP-6](https://github.com/neo-project/proposals/blob/master/nep-6.mediawiki) wallet file with a scheme identifier and a versioned key record for post-quantum accounts. A Track A address binds to a specific key. A SmartAccount address binds to a proxy and remains stable when the custody key changes.
+This proposal extends [NEP-6](https://github.com/neo-project/proposals/blob/master/nep-6.mediawiki) with a scheme identifier and an encrypted key record for SmartAccount. The extension preserves the original account ID across changes of authority.
 
 ## Motivation
 
@@ -19,11 +19,11 @@ A key backup does not tell a wallet which address holds the assets after a rotat
 
 ### Account examples (informative)
 
-A traditional account embeds a P-256 key in a 40 B single-signature script. A native post-quantum account commits to a scheme and key in a 39 B generic script. Both can pay directly and change address when the key changes. A SmartAccount binds an account ID in a 60 B proxy. It can start with ML-DSA-65 and keep its address through rotation. All three can pay their own GAS as `Signers[0]`. The generic template also supports ECDSA. Wallets can display the account type and active scheme separately. A post-quantum SmartAccount is a SmartAccount using post-quantum authorization. Moving an existing balance to a different address requires a transfer.
+A traditional single-signature account embeds a P-256 key in 40 bytes. Every new post-quantum account uses the 60-byte SmartAccount proxy from opening onward. Switching algorithms changes the registered authority while the receiving address stays fixed.
 
 ## Specification
 
-Related drafts pending NEP numbering: [Post-Quantum Native Verification Script](https://github.com/neo-project/proposals/issues/246), [SmartAccount Verification Script](https://github.com/neo-project/proposals/issues/256), [SmartAccount Witness-First Native Account](https://github.com/neo-project/proposals/issues/247), [Post-Quantum Private Key Encryption](https://github.com/neo-project/proposals/issues/248).
+Related drafts pending NEP numbering: [Post-Quantum Signature Algorithms for Neo N3](https://github.com/neo-project/proposals/issues/246), [SmartAccount Verification Script](https://github.com/neo-project/proposals/issues/256), [SmartAccount Witness-First Native Account](https://github.com/neo-project/proposals/issues/247), [Post-Quantum Private Key Encryption](https://github.com/neo-project/proposals/issues/248).
 
 The terms MUST, MUST NOT, SHOULD and MAY have the meanings in RFC 2119. The reference parameter set has `profileDigest = 66d442ce4b7a4ed554b69515413a15adbdc30da6840215094b4bc864777e36d6`. A shared fingerprint does not couple the activation heights.
 
@@ -48,14 +48,13 @@ A standalone record with an empty hint cannot be embedded until a bound record h
 
 ### 3. Script and address binding
 
-For an N3 contract descriptor, encode the verification script using standard Base64 as in the N3 NEP-6 implementation. This field and the unpadded base64url fields of the encrypted record use different encodings. For both templates here the script is supplied by the witness and `deployed` is false. A supplied script MUST reproduce the entry's receiving script hash. The parameter descriptions below follow the invocation push order.
+For an N3 contract descriptor, encode the verification script using standard Base64 as in the N3 NEP-6 implementation. This field and the unpadded base64url fields of the encrypted record use different encodings. For this template the script is supplied by the witness and `deployed` is false. A supplied script MUST reproduce the entry's receiving script hash. The parameter descriptions below follow the invocation push order.
 
 | Account | Verification script | Invocation items |
 |---|---|---|
-| Generic (Track A) | 39 bytes committing to the scheme and public key | Integer scheme ID, public-key bytes, signature bytes |
 | SmartAccount | 60 bytes committing to the account ID and native service | One ByteArray proof |
 
-For a Track A account, reconstruct the commitment from the public key when available. For a SmartAccount record, preserve `meta.accountId` as a nonzero, lowercase, 0x-prefixed display UInt160, plus `meta.publicKey` and `meta.keyHash` in lowercase hex. Reconstruct the proxy from the account ID, independent of the current key. The same initial public key can correspond to distinct ordinary and proxy addresses. Wallets MUST NOT merge the two on the basis of a matching key hash.
+For a bound account, save `meta.accountId` as 0x-prefixed display-order lowercase hex. Reconstruct the proxy from the original ID and compare its hash with the receiving address. Verify the current key against live state separately.
 
 ### 4. Import, export and recovery
 
@@ -68,15 +67,15 @@ For accounts using `neo-sa-origin/v1`, preserve the original identity binding ac
 
 ### Example of a change of signer (informative)
 
-A wallet opens a SmartAccount with key K1. After a confirmed rotation to K2 it keeps the original network, `meta.accountId` and receiving address together and selects the signing record for K2. It can continue to display the same account and receiving QR code. Retain the backup material necessary to recover K2. Possession of the K1 record alone cannot demonstrate present control. By contrast, replacing the key of a 39-byte Track A account requires a new receiving address. A wallet importing both kinds of address keeps their balances and histories distinct.
+A wallet opens a SmartAccount with key K1. After a confirmed rotation to K2 it keeps the original network, `meta.accountId` and receiving address together and selects the signing record for K2. It can continue to display the same account and receiving QR code. Retain the backup material necessary to recover K2. Possession of the K1 record alone cannot demonstrate present control.
 
-### Example of two accounts using the same scheme (informative)
+### Example of a first payment (informative)
 
-Import an ML-DSA-65 key for a 39-byte native commitment and a backup of a 60-byte SmartAccount proxy. The two records can even refer to the same public key. Match each entry to its verification script and address. Keep the histories and balances separate. For the proxy, look up current authority using the backed-up account ID. A successful key import alone does not establish current authority. If the live record is unavailable, show the saved address and an unconfirmed signing status. Never silently substitute the native commitment address.
+Import a bound ML-DSA-65 key and its account ID. The wallet constructs one ByteArray proof parameter. At opening the proof carries tag 01, scheme 04, the key and signature. After confirmed registration the parameter carries tag 00 and a signature. Both witnesses use the exact same contract script.
 
 ## Rationale
 
-NEP-6 already provides an extension object and permits a null key for nonstandard addresses. A wallet can use the same account list for traditional, native PQ and SmartAccount entries. The separate encryption record can be transferred independently of wallet presentation settings.
+NEP-6 already provides an extension object and permits a null key for nonstandard addresses. A wallet can use the same account list for traditional and SmartAccount entries. The separate encryption record can be transferred independently of wallet presentation settings.
 
 ## Backwards Compatibility
 
@@ -90,7 +89,7 @@ This public, deterministic example embeds the encrypted-record test case from th
 
 ```json
 {
-  "name": "N3 native witness fixture",
+  "name": "N3 SmartAccount fixture",
   "version": "1.0",
   "scrypt": {
     "n": 16384,
@@ -99,24 +98,16 @@ This public, deterministic example embeds the encrypted-record test case from th
   },
   "accounts": [
     {
-      "address": "NYu4LAN2eQexnjDUbVqMYLizhdqJjLhNt6",
+      "address": "NVZMmbUbGAkf3MKEmWF7VroMPtNdCE2VLQ",
       "label": "ML-DSA-65 public test fixture",
       "isDefault": true,
       "lock": false,
       "key": null,
       "contract": {
-        "script": "DCBnuDA7Oy1tNqOnp9OrOcTjXldbFDLYQaSZD7n4T3c/x0EtnEEy",
+        "script": "DBRnuDA7Oy1tNqOnp9OrOcTjXldbFBLAFQwGdmVyaWZ5DBSEgBUMOTeZztU+U8X6fn0i8MONOUFifVtS",
         "parameters": [
           {
-            "name": "schemeId",
-            "type": "Integer"
-          },
-          {
-            "name": "publicKey",
-            "type": "ByteArray"
-          },
-          {
-            "name": "signature",
+            "name": "proof",
             "type": "ByteArray"
           }
         ],
@@ -143,11 +134,14 @@ This public, deterministic example embeds the encrypted-record test case from th
           },
           "payload": {
             "mode": "seed",
-            "data": "nT_vpVD4fqT5RyU56aqIU4NJ78PR6_VT_0Vt2swUF4skidIAMWRb26ClS-BnI8-c"
+            "data": "nT_vpVD4fqT5RyU56aqIU4NJ78PR6_VT_0Vt2swUF4twgFawSFhpaLYRkHlAEt9D"
           },
-          "addressHint": "NYu4LAN2eQexnjDUbVqMYLizhdqJjLhNt6",
+          "addressHint": "NVZMmbUbGAkf3MKEmWF7VroMPtNdCE2VLQ",
           "meta": {
-            "label": "seed-mode KAT"
+            "publicKey": "55a7128b697017918bdfc2430d8e5e292138abf0ea62c75f58938cafee5ae3d59871df9b1eb08ab617f38289e1ed011a736ada343b0f4ac803d76f3c2bd8737b1aae5564e68692ab135c9ab08d934155c2005599eb8d71a635dd2e5d502a2993b68238acbd83740c7b9497d9d02aef640284207baf5aec51120b6e0d91ef72193369dd0c077358f3214fb58b0a6144c86e0cd5e54dd27ab407f3ccc5bb5f72f8ae77a4c9aa51559f0d21d2532aabbf11042fac7f125afc9904148577421456cc57caabfc6cec0fabf08fc1c128e97758a2d5c5e266a43e9e21d1eef8aedc1f67ea7cae84acd4fecc69372af262dafe2cd80ff51efa5973502a8804230a7b94765c233a7008e8962db3fa53d0accb9ccd8c9ee41d7a535673c96aefd7383173a08da60c2c5016f6a2acad5d34b35830f8b6d7823b2baa8f8e883f24f9fb664976c1156fd60648e7cde1ef01fee523cba3068465158c3e7429d0f136c2b99734f173756a3fe272cc832c3e1a810db7c7afeeb389b6e2486f860689aab2faa11e48613b0ccf1e5008024233411ff782cf1914e71f94b1ffccc27a0da74d07316cc33e4b81814fba3b8a09045faa106ce7e81d4bd799e4cba50550c20589c7a29687d4a8cc7b043d91e91aa9e7a9045a0f582c741023a47cd90658aa46533fea494761764f586c21ba8df1cfdfa853d39ea58b052efae312dbcaa7153c5cd102f2f35d635811b8ef4bc3d837c42cec1d413dc7e4f72d5dec2416ab0c97b9140b1484072d9524bfeecc2770c694a77eaf4797531d31dfbf9b9d5e25465f29e32e748a143014c60cf30934a724a8e98ada49def2b358c88cb02df1b43e29452ff94e6e8965963c620d3580c458bf4c8e0b5a207a16d937cc455fc5c8d8583fedec2b5665218d6f02e8ed6757ca38cabd73c287077669be923c3f8d8cf42ddd9ba6bd7d6bb8c8a78368afbccd15a634ecea16a72378bf5f2b517984274ccf367411ea8744ea349e33cdd36f3d5c1c3c497572f4aa64f07a222cdb39fae1a0f56cf30e077158104e069984323f64e4a3922cb5287809cbbcf18b4fd5226736c3e29dd11eabafd414b1bf2e9557dd3eef6d66aa95ae11086c8a04a1aff3ac4d4d739e8e06755840782c1975e7de5804516b9340ba5a70f250410b7d95aa8d10b04fea6f31d94a2d7229ef63619b8ed179797fa4ef180ce60ebf793f9b5fbb828ecb39050acb59f886453f048a643b82620fef8e02303ecb2c4ff0303533b33245673468db4e15550954068549be3a1c7cc9382698707cce995e94d56cc30e49cf676c948f58885b8592360983e77a42f318813cff342c32a384059c3d49177798ec7cd5f2a21ce2f1ba0d6119002ace4c95e56ab6ea91c96e060b492df2f9303965158d1b33ef5969ed327a685c33a4cdb84746cbf36501fef0cc01bac1c5821689a3ae1eb40ece0ee727b241f7a47c0e440d0d9cdf2764f1c6e9e56772ec86e531ddd3d583e936d5d1334bae7e51c40256baa08c3492438cdced62367ad8e2240477dd0ca17dcd22fa05ec6e5b6b5ffbc0138326d787178c03ba71f510bb550277259b577763d23fe335dd570a5cc8a28d5d327bc6a62be5069df4268833fac2134daf39c649daf76235b0ee13f25311533c51d5f6b27390d1fc66c5554317e9990776bf06382bd5436ad2f68673a535e7bb3938a6c6fe920894e926a260ff3ef684792989dcd6c797140834a8b32cde9cb08a91acc00c148626df4bfbfcf759ba78362b80f99c241873dfd7535a5af853affb0789472e21f03c7c12e0767a9e0d51a788c97af87938769828de5c2a313ae03a4a41cf240fab6122e50d01eecf84f521fb111ad1795950989c49554faecc666ded1807acc0452204679cd4e6cb6b28995c8fcd143f4c7593417c383f7105600706f315787c9e6a67381438f545a38e91da2a6727027d46093abaed2bf4989db26d8cb48b9c7dc19897461ec34273b6f2500ffadd8df7dcdd0717ba21b75336a643ea9685a611e768ae845e9beed7b4fb58c5ebeb5f4f941d62ad3a23ff8dabdd341f737845cabcc5b3d7d46ed456bf574a408d316ac0f4e707e1d1034f9b555afdb441f25bbdf45b2d2cf2e34f2c9bbd071a1b7a83a3f67c24eb59899394f66b89055b9578d511f559aedbfabebfc2ead41211432eec109998d0538e263b29142c2fd8522ef172d578088844ee0afdcb5f30741a11acb94f08ff66c68d44e4ba9d5454a812df32fd3a9e21b6762ca505a2a3f44b3ae6f0a7108697581516f761eebbd546d387321e7188c5d422fc400816e2cbcc594019fa08566704f5f610603d035764b7c009eb4b18440b5f0f001e19edcfe1c244cc65e48089001e03a3a847275179ed459c9d50bb0936ada2e32b9e5c73fe7296f7e97c93b33603d87566a19d60ec7cfeb2f4ee5ba3b617301e139c5a190f6013a2af694ac2949b9d3e2b13c968cbe51160e856513829dc1f298f2ab58c2637377110942152029a57cd6720b50f779a676a9176fc4016a066a235361d24afeecd531be47e332845ab0b44451bcc788fd5ad2985863f31becfb320c88a71a0716f343b369ded1500017a731a8989cdce73a5bece83f14d7b7a82e146bf12d7fdedba577280826dc8cbdce22692abfb388015d3eb28faff50415eb6990cf340ae500d601dd286b17f880488f3b3ca7ea698fd630c28efa80b345144140723d0fb75522471c56f71a1382026eaa4183d3aeb3a997e93acce9bee2cd454",
+            "keyHash": "67b8303b3b2d6d36a3a7a7d3ab39c4e35e575b1432d841a4990fb9f84f773fc7",
+            "accountId": "0x145b575ee3c439abd3a7a7a3366d2d3b3b30b867",
+            "label": "ML-DSA-65"
           }
         }
       }
@@ -157,11 +151,11 @@ This public, deterministic example embeds the encrypted-record test case from th
 }
 ```
 
-Expected result: one native PQ account, scheme 4, a 39-byte verification script and the address `NYu4LAN2eQexnjDUbVqMYLizhdqJjLhNt6`. Re-exporting must preserve the encrypted record.
+Expected result: one SmartAccount, scheme 4, a 60-byte verification script and receiving address `NVZMmbUbGAkf3MKEmWF7VroMPtNdCE2VLQ`.
 
 ### TC-2. Proxy and rotation
 
-For wire ID `304ff3eefb36ed085b8f785dca5dc3afd7fcfe2c` the display value is `0x2cfefcd7afc35dca5d788f5b08ed36fbeef34f30`. The expected receiving address is `NcPhtxey1bKhrn31BFPXd8xnpFFQhuavov`. Replacing the custody key leaves this address and the stored identifier unchanged. The Track A address of the initial key, `Ng1qqttnacsrrihgAQ1ZUNETZDcGUATtLK`, is a separate account.
+For wire ID `304ff3eefb36ed085b8f785dca5dc3afd7fcfe2c` the display value is `0x2cfefcd7afc35dca5d788f5b08ed36fbeef34f30`. The expected receiving address is `NcPhtxey1bKhrn31BFPXd8xnpFFQhuavov`. Replacing the custody key leaves this address and the stored identifier unchanged.
 
 ### TC-3. Inconsistent entries
 
