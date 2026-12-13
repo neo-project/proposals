@@ -57,17 +57,32 @@ The 32-byte `keyHash` commits to the scheme and public key. Only at opening does
 
 #### 1.3 Per-Scheme Storage & Threshold Metrics (`REQ-SA-THRESH-002`, `REQ-SA-STORE-002`)
 
-Inheriting key/signature lengths and `verificationCpuUnits` from `nep-pq-native-witness`:
+The [signature registry](https://github.com/neo-project/proposals/issues/246) defines key and signature sizes and verification CPU units. Storage fees below assume 100,000 datoshi per byte. The single-key figures apply after registration.
 
-| ID | Scheme | DB Row `(37+1+pk)` / Fee (@100k) | `0x00` Proof / Inv (B) | Max `M-of-N` (`<=67,072` B & `<=1.5` GAS @ `F=300,000`) | Baseline status (`HF_PostQuantum`) |
-|---:|---|---:|---:|---|---|
-| `01` | `secp256r1` | 71 B / 7,100,000 datoshi (0.071 GAS) | 65 / 67 | **10-of-10** (643 B proof / 646 B Inv / 11,797,002 datoshi) | **Active (1)** |
-| `02` | `secp256k1` | 71 B / 7,100,000 datoshi (0.071 GAS) | 65 / 67 | **10-of-10** (643 B proof / 646 B Inv / 11,797,002 datoshi) | **Active (1)** |
-| `03` | `UOV-Is-pkc` | 66,614 B / 66.614 GAS | 97 / 99 | **9-of-10** (867 B proof / 870 B Inv / 143,524,362 datoshi) | **Reserved (0)** |
-| `04` | `ML-DSA-65-pure` | 1,990 B / 1.990 GAS | 3,310 / 3,313 | **10-of-10** (33,093 B proof / 33,096 B Inv / 80,609,802 datoshi) | **Active (1)** |
-| `05` | `FN-DSA-512-reserved` | — | — | — | **Reserved (0)** (Permanent) |
-| `06` | `Falcon-padded-512` | 935 B / 0.935 GAS | 667 / 670 | **9-of-10** (5,997 B proof / 6,000 B Inv / 143,524,362 datoshi) | **Reserved (0)** |
-| `07` | `SLH-DSA-SHA2-128s-pure` | 70 B / 0.070 GAS | 7,857 / 7,860 | **8-of-10** (62,851 B proof / 62,854 B Inv / 127,795,722 datoshi) | **Reserved (0)** |
+| ID | Scheme | DB row (B) / storage fee | `0x00` proof / invocation (B) | Baseline status (`HF_PostQuantum`) |
+|---:|---|---:|---:|---|
+| `01` | `secp256r1` | 71 B / 7,100,000 datoshi (0.071 GAS) | 65 / 67 | **Active (1)** |
+| `02` | `secp256k1` | 71 B / 7,100,000 datoshi (0.071 GAS) | 65 / 67 | **Active (1)** |
+| `03` | `UOV-Is-pkc` | 66,614 B / 66.614 GAS | 97 / 99 | **Reserved (0)** |
+| `04` | `ML-DSA-65-pure` | 1,990 B / 1.990 GAS | 3,310 / 3,313 | **Active (1)** |
+| `05` | `FN-DSA-512-reserved` | — | — | **Reserved (0)** (Permanent) |
+| `06` | `Falcon-padded-512` | 935 B / 0.935 GAS | 667 / 670 | **Reserved (0)** |
+| `07` | `SLH-DSA-SHA2-128s-pure` | 70 B / 0.070 GAS | 7,857 / 7,860 | **Reserved (0)** |
+
+**Payment and opening sizes (informative).** Each row uses one scheme for all ten members. M is the largest quorum for a registered `0x02` payment within the invocation limit and verification budget at `F=300,000` under Huyao, assuming one proxy witness. The `0x04` opening column uses the same M and N. Reserved schemes are sizing examples only. Scheme 05 has no assigned encoding.
+
+| ID | M/N | `0x02` payment proof / invocation (B) | `0x04` opening proof / invocation (B) | Payment verification (datoshi) |
+|---:|---:|---:|---:|---:|
+| `01` | 10/10 | 643 / 646 | 985 / 988 | 11,797,002 |
+| `02` | 10/10 | 643 / 646 | 985 / 988 | 11,797,002 |
+| `03` | 9/10 | 867 / 870 | 666,639 / 666,644 (over limit) | 143,524,362 |
+| `04` | 10/10 | 33,093 / 33,096 | 52,625 / 52,628 | 80,609,802 |
+| `06` | 9/10 | 5,997 / 6,000 | 14,979 / 14,982 | 143,524,362 |
+| `07` | 8/10 | 62,851 / 62,854 | 63,183 / 63,186 | 127,795,722 |
+
+For signature length `S` and public-key length `K`, the payment proof has `3 + M*S` bytes. The opening proof has `5 + N*(1 + K) + M*S` bytes because it includes every tagged public key, even for members already registered. Add the minimal data-push prefix to get each invocation size. The UOV opening shown above exceeds both the 67,072 B invocation limit and the 102,400 B transaction limit.
+
+Check the complete transaction and the shared verification budget separately. Opening also incurs Application costs for proof rechecking, execution and storage of missing keys and account records. A payment that fits does not establish that direct opening is possible.
 
 ### 2. Fixed 60-Byte `proxyScript` and Tagged `proofBlob` Format
 
@@ -159,7 +174,7 @@ Explicit cancellation removes only the matching request. `cancelThreshold` advan
 
 #### 5.1 Closed ABI (`REQ-SA-ABI-001` .. `008`, `REQ-SA-REC-001`, `REQ-SA-SESSION-001` .. `002`)
 
-Contract `SmartAccount` (`abiVersion = 1`, `profileParameterDigest = 66d442ce4b7a4ed554b69515413a15adbdc30da6840215094b4bc864777e36d6`, `activeIn = HF_PostQuantum` when `SmartAccountEnabled == true`). All mutating methods (`safe = false`) require `TriggerType.Application` at height `h >= H_SA` (effective height in section 6) and `FAULT` on failure. Administrative calls enforce **Unified Mode 1 Quorum Authority** (`mode == 0` -> custody `0x00`; `mode == 1` -> active `0x57` M-of-N bitmask `0x02` quorum). All eight `DsaAdmin` governance methods (`rotateCustody` `oldAuth`, `proposeThreshold`, `cancelThreshold`, `grantSessionKey`, `revokeSessionKey`, `revokeAllSessions`, `setGuardians`, `cancelRecovery`) accept either an explicit detached `authProof` over `DsaAdmin` OR the **Witness-First native self-authentication fast-path** (`authProof = []`), which succeeds iff called directly from the transaction entry frame (`CallingContext == EntryContext`), container is a non-`OracleResponse` `Transaction`, the account proxy carries a live master witness (`0x00`/`0x01` in Mode 0, `0x02`/`0x04` in Mode 1; `0x03` delegation keys strictly rejected), and `Runtime.CheckWitness(proxy)` passes (`WitnessScope`-enforced)—enabling 1-signature atomic `[bootstrapAccount, setGuardians([]), grantSessionKey([])]` onboarding and self-sponsored `8-of-10 SLH-DSA` governance under `102,400` B; `rotateCustody.newSig` and `verifyMessage` still strictly require non-empty explicit proofs:
+Contract `SmartAccount` (`abiVersion = 1`, `profileParameterDigest = 66d442ce4b7a4ed554b69515413a15adbdc30da6840215094b4bc864777e36d6`, `activeIn = HF_PostQuantum` when `SmartAccountEnabled == true`). All mutating methods (`safe = false`) require `TriggerType.Application` at height `h >= H_SA` (effective height in section 6) and `FAULT` on failure. Administrative calls enforce **Unified Mode 1 Quorum Authority** (`mode == 0` -> custody `0x00`; `mode == 1` -> active `0x57` M-of-N bitmask `0x02` quorum). All eight `DsaAdmin` governance methods (`rotateCustody` `oldAuth`, `proposeThreshold`, `cancelThreshold`, `grantSessionKey`, `revokeSessionKey`, `revokeAllSessions`, `setGuardians`, `cancelRecovery`) accept either an explicit detached `authProof` over `DsaAdmin` OR the **Witness-First native self-authentication fast-path** (`authProof = []`), which succeeds iff called directly from the transaction entry frame (`CallingContext == EntryContext`), container is a non-`OracleResponse` `Transaction`, the account proxy carries a live master witness (`0x00`/`0x01` in Mode 0, `0x02`/`0x04` in Mode 1; `0x03` delegation keys strictly rejected), and `Runtime.CheckWitness(proxy)` passes (`WitnessScope`-enforced)—enabling 1-signature atomic `[bootstrapAccount, setGuardians([]), grantSessionKey([])]` onboarding and avoiding a second copy of large quorum signatures. The incoming key signature `rotateCustody.newSig` and the proof for `verifyMessage` MUST still be explicit and nonempty.
 
 | Method | Parameters | Return | `safe` | `callFlags` | Normative Semantics |
 |---|---|---|---|---|---|
@@ -189,7 +204,7 @@ Contract `SmartAccount` (`abiVersion = 1`, `profileParameterDigest = 66d442ce4b7
 
 **Events (13):** `KeyRegistered(keyHash, schemeId)` (0), `AccountCreated(accountId, receivingAddress, schemeId, keyHash)` (1), `CustodyRotated(accountId, newSchemeId, newKeyHash, epoch)` (2), `ThresholdProposed(accountId, rid, readyHeight, endHeight)` (3), `ThresholdApplied(accountId, rid, epoch, rosterGen, thresholdM)` (4), `ThresholdCancelled(accountId, rid)` (5), `SessionKeyGranted(accountId, sessionKeyHash, scopeMode, allowedContract, validUntilBlock, maxFeePerTx)` (6), `SessionKeyRevoked(accountId, sessionKeyHash)` (7), `AllSessionsRevoked(accountId, sessionEpoch)` (8), `GuardiansUpdated(accountId, guardianThresholdM, guardianGen, guardianCount)` (9), `RecoveryInitiated(accountId, rid, targetSchemeId, targetKeyHash, readyHeight, endHeight)` (10), `RecoveryFinalized(accountId, rid, newSchemeId, newKeyHash, epoch)` (11), `RecoveryCancelled(accountId, rid)` (12).
 
-**Recommended Witness-First Admin Default (`authProof = []`) & 4-Counter Matrix:** Self-paid governance transactions calling any of the 8 `DsaAdmin` entrypoints (`rotateCustody` `oldAuth`, `proposeThreshold`, `cancelThreshold`, `grantSessionKey`, `revokeSessionKey`, `revokeAllSessions`, `setGuardians`, `cancelRecovery`) SHOULD attach `account.proxyAddress` as a transaction signer and pass empty `authProof = []` (`0` B) from the entry frame, eliminating duplicate signatures while allowing sponsored/relayed transactions to supply explicit `DsaAdmin` proofs. The four monotonic counters invalidate as follows: `epoch` (`+1` on `rotateCustody`, `applyThreshold`, `finalizeRecovery`) invalidates prior `DsaTx`/`DsaAdmin`/`DsaMsg`, active `0x59` sessions, and pending `0x58`/`0x5B`; `rosterGen` (`+1` on proposal overwrite, `cancelThreshold`, `applyThreshold`, `finalizeRecovery`) invalidates prior threshold/custody signatures and `0x59` sessions; `sessionEpoch` (`+1` on `revokeAllSessions`) invalidates all active `0x59` sessions and stale intra-epoch `GrantSession` proofs in O(1); `guardianGen` (`+1` on `setGuardians`, `initiateRecovery`, `cancelRecovery`) invalidates prior `SetGuardians` and `DsaGuardian` signatures.
+**Recommended Witness-First Admin Default (`authProof = []`) & 4-Counter Matrix:** Self-paid governance transactions calling any of the 8 `DsaAdmin` entrypoints (`rotateCustody` `oldAuth`, `proposeThreshold`, `cancelThreshold`, `grantSessionKey`, `revokeSessionKey`, `revokeAllSessions`, `setGuardians`, `cancelRecovery`) SHOULD attach `account.proxyAddress` as a transaction signer and pass empty `authProof = []` (`0` B) from the entry frame, eliminating duplicate signatures while allowing relayed calls to supply explicit `DsaAdmin` proofs. A separate fee payer does not prevent use of an empty proof when the proxy co-signs and all entry-frame, authority and scope checks pass. The four monotonic counters invalidate as follows: `epoch` (`+1` on `rotateCustody`, `applyThreshold`, `finalizeRecovery`) invalidates prior `DsaTx`/`DsaAdmin`/`DsaMsg`, active `0x59` sessions, and pending `0x58`/`0x5B`; `rosterGen` (`+1` on proposal overwrite, `cancelThreshold`, `applyThreshold`, `finalizeRecovery`) invalidates prior threshold/custody signatures and `0x59` sessions; `sessionEpoch` (`+1` on `revokeAllSessions`) invalidates all active `0x59` sessions and stale intra-epoch `GrantSession` proofs in O(1); `guardianGen` (`+1` on `setGuardians`, `initiateRecovery`, `cancelRecovery`) invalidates prior `SetGuardians` and `DsaGuardian` signatures.
 
 **Companion Verifier:** `CryptoLib.verifyByKeyHash(digest32, keyHash32, rawSig)` (`CallFlags.ReadOnly`) decodes `0x60 || keyHash32` to verify arbitrary 32-byte digests for user contracts on demand; it grants zero SmartAccount authority.
 
@@ -254,13 +269,15 @@ In Mode 0, `rotateCustody` can change the signing scheme while preserving the pr
 
 ### Why use a native service?
 
-A deployed contract can already serve multiple accounts through verification scripts. The [general script proposal](https://github.com/neo-project/proposals/pull/218) describes how tools can recognize such calls. This draft fixes one specific template and adds a common service identity, shared state layout, fee calculation and live authorization checks across nodes. The trade-off is coordinated node upgrades. Other deployed verifiers remain valid.
+A deployed contract can already serve multiple accounts. The [general script proposal](https://github.com/neo-project/proposals/pull/218) describes how wallets can recognize these calls. A wallet can use such a contract when its users agree on the verifier, its upgrade policy and its state format. No network upgrade is required to introduce that application-specific policy.
+
+This proposal chooses a native service so independent nodes can identify the same 60 B template, apply the extended invocation limit, price verification and recheck current authority against the same account records. For example, after a custody rotation the stored key changes while the signer address stays fixed. Wallets can query the same interface and nodes can check the new authority without a per-wallet verifier list. This choice requires coordinated node upgrades for changes to the shared rules. Other deployed verifiers remain valid under their own rules.
 
 [NEP-30](https://github.com/neo-project/proposals/blob/master/nep-30.mediawiki) concerns a contract signing for its own address. Here the signer supplies a non-empty verification script that explicitly calls the service. The method name alone does not identify the account. The service hash identifies the callee, the account ID identifies a record, and only the proxy script hash identifies the receiving account. Network magic enters the signature preimage and does not change this address.
 
 A wallet can put several calls in an ordinary transaction script. The account proves authority for the transaction and introduces no separate execution envelope, fee sponsor contract or sequence counter. An opening transaction must retain the specified bootstrap prefix.
 
-Placing `SmartAccount.verify` inside `TriggerType.Verification` permits arbitrary application logic after any required bootstrap prefix and within the authorized scope, reuses native `Signers[0]` fee sponsorship and `WitnessScope` isolation directly, removes wrapper encode/decode overhead, and removes the `16 KiB` serializer bottleneck so `10-of-10 ML-DSA-65` and `8-of-10 SLH-DSA-SHA2-128s` fit comfortably within `67,072` B.
+The proxy calls `SmartAccount.verify` during `TriggerType.Verification`. The standard signer list determines the fee payer and `WitnessScope` limits the authority available to Application. Section 1.3 shows how moving the proof into the invocation accommodates large signatures while retaining a fixed address.
 
 Deriving `proxyAddress` from fixed 60-byte `proxyScript(core20, accountId)` preserves the user's receiving address across custody swaps, threshold changes, and social recovery. Independently re-verifying `0x01` witnesses inside `bootstrapAccount` closes Application-only forgery vectors; monotonic `(epoch, rosterGen, sessionEpoch, guardianGen)` counters with domain separation (`DsaTx`, `DsaAdmin`, `DsaGuardian`, `DsaMsg`) eliminate dual-active windows and cross-context replay; and using `WitnessRules` (`CalledByGuard`) + `getTxSessionKey` supports stateful AI-agent policies in external Layer-2 contracts while keeping the 23-method singleton non-reentrant.
 
@@ -313,7 +330,7 @@ For `DsaAdminReturnToSingle`, use the TC-2 key hash as custody, epoch 2, rosterG
 
 1. **Zero `accountId` rejection:** Any `keyHash[0:20] == 00*20` MUST fail derivation and `bootstrapAccount`.
 2. **Exact-length `proofBlob`:** Trailing bytes, wrong `PopCount(signerMask)`, or wrong `mode` tag MUST return `false`.
-3. **Worst-case expressibility ceiling:** `proposeThreshold` MUST accept `10-of-10` ML-DSA-65 (`33,096` B Inv, `80,609,802` datoshi at `F=300,000`) and `8-of-10` SLH-DSA (`62,854` B Inv, `127,795,722` datoshi at `F=300,000`), and `FAULT` on `9-of-10` SLH-DSA or over-budget mixed rosters.
+3. **Worst-case expressibility ceiling:** For otherwise valid proposals at `F=300,000` under Huyao, check the recurring `0x02` witness. `proposeThreshold` MUST accept an eligible `10-of-10` ML-DSA-65 roster (33,096 B invocation, 80,609,802 datoshi). Scheme 07 is Reserved at launch and MUST NOT be admitted then. In a test configuration with 07 Active, an eligible `8-of-10` SLH-DSA roster MUST pass (62,854 B invocation, 127,795,722 datoshi). A `9-of-10` SLH-DSA roster or an over-budget mixed roster MUST cause `FAULT`.
 4. **Window & replay guards:** `applyThreshold` and `finalizeRecovery` MUST fail outside `[readyHeight, endHeight]`; `rotateCustody` and `cancelRecovery` MUST block stale signatures and replay via `epoch` and `guardianGen`.
 
 ### TC-5. Rotation with two outstanding requests
