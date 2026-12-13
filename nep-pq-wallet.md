@@ -11,11 +11,15 @@ Requires: 6
 
 ## Abstract
 
-This proposal extends a [NEP-6](https://github.com/neo-project/proposals/blob/master/nep-6.mediawiki) wallet file with a scheme identifier and a versioned key record for post-quantum accounts. An ordinary address binds to a specific key. A SmartAccount address binds to a proxy and remains stable when the custody key changes.
+This proposal extends a [NEP-6](https://github.com/neo-project/proposals/blob/master/nep-6.mediawiki) wallet file with a scheme identifier and a versioned key record for post-quantum accounts. A Track A address binds to a specific key. A SmartAccount address binds to a proxy and remains stable when the custody key changes.
 
 ## Motivation
 
 A key backup does not tell a wallet which address holds the assets after a rotation. Wallets need to preserve both the receiving address and the information used to reconstruct its verification script. Portable files must also allow existing classical accounts to coexist with these entries.
+
+### Account examples (informative)
+
+A traditional account embeds a P-256 key in a 40 B single-signature script. A native post-quantum account commits to a scheme and key in a 39 B generic script. Both can pay directly and change address when the key changes. A SmartAccount binds an account ID in a 60 B proxy. It can start with ML-DSA-65 and keep its address through rotation. All three can pay their own GAS as `Signers[0]`. The generic template also supports ECDSA. Wallets can display the account type and active scheme separately. A post-quantum SmartAccount is a SmartAccount using post-quantum authorization. Moving an existing balance to a different address requires a transfer.
 
 ## Specification
 
@@ -48,10 +52,10 @@ For an N3 contract descriptor, encode the verification script using standard Bas
 
 | Account | Verification script | Invocation items |
 |---|---|---|
-| Ordinary | 39 bytes committing to the scheme and public key | Integer scheme ID, public-key bytes, signature bytes |
+| Generic (Track A) | 39 bytes committing to the scheme and public key | Integer scheme ID, public-key bytes, signature bytes |
 | SmartAccount | 60 bytes committing to the account ID and native service | One ByteArray proof |
 
-For an ordinary account, reconstruct the commitment from the public key when available. For a SmartAccount record, preserve `meta.accountId` as a nonzero, lowercase, 0x-prefixed display UInt160, plus `meta.publicKey` and `meta.keyHash` in lowercase hex. Reconstruct the proxy from the account ID, independent of the current key. The same initial public key can correspond to distinct ordinary and proxy addresses. Wallets MUST NOT merge the two on the basis of a matching key hash.
+For a Track A account, reconstruct the commitment from the public key when available. For a SmartAccount record, preserve `meta.accountId` as a nonzero, lowercase, 0x-prefixed display UInt160, plus `meta.publicKey` and `meta.keyHash` in lowercase hex. Reconstruct the proxy from the account ID, independent of the current key. The same initial public key can correspond to distinct ordinary and proxy addresses. Wallets MUST NOT merge the two on the basis of a matching key hash.
 
 ### 4. Import, export and recovery
 
@@ -62,9 +66,17 @@ For an ordinary account, reconstruct the commitment from the public key when ava
 
 For accounts using `neo-sa-origin/v1`, preserve the original identity binding across every rotation. The optional profile in [client interoperability](https://github.com/neo-project/proposals/issues/249) allows a wallet to locate that identity from the original mnemonic and passphrase. The encrypted entry for a current signer MUST retain that signer's own scheme and key material. A wallet MUST NOT overwrite them with the origin coordinates or infer current authority from the origin key. This profile adds no mandatory fields to existing NEP-6 files.
 
+### Example of a change of signer (informative)
+
+A wallet opens a SmartAccount with key K1. After a confirmed rotation to K2 it keeps the original network, `meta.accountId` and receiving address together and selects the signing record for K2. It can continue to display the same account and receiving QR code. Retain the backup material necessary to recover K2. Possession of the K1 record alone cannot demonstrate present control. By contrast, replacing the key of a 39-byte Track A account requires a new receiving address. A wallet importing both kinds of address keeps their balances and histories distinct.
+
+### Example of two accounts using the same scheme (informative)
+
+Import an ML-DSA-65 key for a 39-byte native commitment and a backup of a 60-byte SmartAccount proxy. The two records can even refer to the same public key. Match each entry to its verification script and address. Keep the histories and balances separate. For the proxy, look up current authority using the backed-up account ID. A successful key import alone does not establish current authority. If the live record is unavailable, show the saved address and an unconfirmed signing status. Never silently substitute the native commitment address.
+
 ## Rationale
 
-NEP-6 already provides an extension object and permits a null key for nonstandard addresses. A wallet can use the same account list for classical, ordinary PQ and SmartAccount entries. The separate encryption record can be transferred independently of wallet presentation settings.
+NEP-6 already provides an extension object and permits a null key for nonstandard addresses. A wallet can use the same account list for traditional, native PQ and SmartAccount entries. The separate encryption record can be transferred independently of wallet presentation settings.
 
 ## Backwards Compatibility
 
@@ -145,15 +157,15 @@ This public, deterministic example embeds the encrypted-record test case from th
 }
 ```
 
-Expected result: one ordinary account, scheme 4, a 39-byte verification script and the address `NYu4LAN2eQexnjDUbVqMYLizhdqJjLhNt6`. Re-exporting must preserve the encrypted record.
+Expected result: one native PQ account, scheme 4, a 39-byte verification script and the address `NYu4LAN2eQexnjDUbVqMYLizhdqJjLhNt6`. Re-exporting must preserve the encrypted record.
 
 ### TC-2. Proxy and rotation
 
-For wire ID `304ff3eefb36ed085b8f785dca5dc3afd7fcfe2c` the display value is `0x2cfefcd7afc35dca5d788f5b08ed36fbeef34f30`. The expected receiving address is `NcPhtxey1bKhrn31BFPXd8xnpFFQhuavov`. Replacing the custody key leaves this address and the stored identifier unchanged. The ordinary address of the initial key, `Ng1qqttnacsrrihgAQ1ZUNETZDcGUATtLK`, is a separate account.
+For wire ID `304ff3eefb36ed085b8f785dca5dc3afd7fcfe2c` the display value is `0x2cfefcd7afc35dca5d788f5b08ed36fbeef34f30`. The expected receiving address is `NcPhtxey1bKhrn31BFPXd8xnpFFQhuavov`. Replacing the custody key leaves this address and the stored identifier unchanged. The Track A address of the initial key, `Ng1qqttnacsrrihgAQ1ZUNETZDcGUATtLK`, is a separate account.
 
 ### TC-3. Inconsistent entries
 
-Reject a different numeric scheme, an empty or mismatched embedded address hint, a non-null PQ `key`, or an `extra.curve` override. Preserve an ordinary classical NEP-6 entry in a mixed wallet. The structural check alone does not decrypt a key or establish live authority.
+Reject a different numeric scheme, an empty or mismatched embedded address hint, a non-null PQ `key`, or an `extra.curve` override. Preserve a traditional NEP-6 entry in a mixed wallet. The structural check alone does not decrypt a key or establish live authority.
 
 ## Implementations
 
