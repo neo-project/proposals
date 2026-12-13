@@ -12,9 +12,11 @@ Created: 2026-12-11
 
 This proposal defines a signature scheme registry and a 39-byte verification script for ordinary Neo N3 transactions (Track A). The script commits to a key and its algorithm. Each witness supplies the public key and signature, so an account requires no prior key registration or SmartAccount deployment. The transaction format remains version 0.
 
-The registry includes classical and post-quantum signature schemes. An ordinary account can use ML-DSA-65 at launch when enabled by network settings. A different key or algorithm yields a different address. This proposal covers authentication, not payload encryption.
+The registry includes classical and post-quantum signature schemes. A Track A account can use ML-DSA-65 at launch when enabled by network settings. A different key or algorithm yields a different address. This proposal covers authentication, not payload encryption.
 
-Network settings activate the registry and ordinary witnesses separately. The SmartAccount proposal reuses the registry under its own activation rules. This proposal leaves validator consensus signatures unchanged.
+In this proposal, “ordinary” refers to the generic Track A template. A native post-quantum account uses that template with a post-quantum scheme. A traditional single-signature account uses a 40-byte CheckSig script. A SmartAccount uses a 60-byte proxy and may also use post-quantum signatures. All three can initiate transfers directly.
+
+Network settings activate the registry and Track A witnesses separately. The SmartAccount proposal reuses the registry under its own activation rules. This proposal leaves validator consensus signatures unchanged.
 
 ## Motivation
 
@@ -290,6 +292,12 @@ This formula uses the Huyao opcode schedule and the Faun pico fee factor. Use th
 - **On-chain discovery alignment:** When `SmartAccount` is deployed alongside Layer 0, `SmartAccount.getProtocolInfo()` exposes `[protocolVersion, networkMagic, genesisHash, core20, profileDigest, activationHeight, pqWitnessHeight, schemeStatuses, storagePrice, baseCpuUnits]`. On a standalone Track A network the singleton may be absent. Clients MUST obtain the Track A schedule from independently verified network settings in that case.
 - **Stateless node boundary:** Consensus nodes act purely as verifiers under this specification and MUST NOT store post-quantum user private keys or embed PQ seeds into node-managed NEP-2 files (wallet key storage is specified in `nep-pq-keystore`).
 - **Validator consensus out of scope (`REQ-SA-ACT-002`):** dBFT `ExtensiblePayload` (`1,024` B) remains unmodified and is tracked separately.
+
+### Address changes and wallet choice (informative)
+
+An ordinary account commits to the scheme and public key. Restoring that same credential on another device reproduces the address. Replacing the credential creates a different script and address. Asset migration requires an authorized transfer and updated payment instructions. A user who needs to retain one address across key changes can start with the [SmartAccount proxy](https://github.com/neo-project/proposals/issues/256) on a network that enables it. An ordinary address cannot acquire that proxy script in place.
+
+For the same ML-DSA-65 public key, a native witness carries the scheme, key and signature in a 5,268-byte invocation. An initialized single-key SmartAccount using ML-DSA-65 carries a 3,313-byte invocation under its own 60-byte proxy. These figures exclude the verification script and both VarBytes length prefixes. The two addresses use different signing domains and account rules. Wallets select the witness by the signer's script and live authority, never by the algorithm name alone.
 
 ## Rationale
 
