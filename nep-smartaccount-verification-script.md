@@ -10,7 +10,7 @@ Created: 2026-12-12
 
 ## Abstract
 
-This proposal defines the two-script verification model and native `SmartAccount` protocol for Neo N3. Every SmartAccount derives a permanent 20-byte `accountId = Hash160(initialVerificationScript)` from its initial controller verification script, maps `accountId` to a fixed 60-byte proxy `VerificationScript` and permanent receiving address, and stores a replaceable controller verification script with a monotonic `accountVersion` on-chain. Transaction witnesses supply one minimal proof push against the 60-byte proxy script, which delegates to the native `SmartAccount` contract activated at `HF_Iara`.
+This proposal defines the two-script verification model and native `SmartAccount` protocol for Neo N3. Every SmartAccount derives a permanent 20-byte `accountId = Hash160(initialVerificationScript)` from its initial controller verification script, maps `accountId` to a fixed 60-byte proxy `VerificationScript` and permanent receiving address, and stores a replaceable controller verification script on-chain. Transaction witnesses supply one minimal proof push against the 60-byte proxy script, which delegates to the native `SmartAccount` contract activated at `HF_Iara`.
 
 ## Motivation
 
@@ -62,7 +62,7 @@ address          = Base58Check(addressVersion || receivingAddress)
 
 Here `Hash160(data) = RIPEMD160(SHA256(data))`. Use the 20 wire-order bytes of `accountId`; a display-form `UInt160` reverses these bytes at the display boundary. Reject a zero `accountId` or a length other than 20. For Neo N3 address examples, `addressVersion` is `0x35`.
 
-Replacing the controller verification script via `updateVerificationScript` increments `accountVersion` and NEVER changes `accountId`, `proxyScript`, or `receivingAddress`. Wallets MUST retain the original `accountId` after rotation rather than rederiving it from the replacement controller script.
+Replacing the controller verification script via `updateVerificationScript` NEVER changes `accountId`, `proxyScript`, or `receivingAddress`. Wallets MUST retain the original `accountId` after rotation rather than rederiving it from the replacement controller script.
 
 ### 3. Proxy `VerificationScript`
 
@@ -120,7 +120,7 @@ Here `11 C0 1F` encodes `PUSH1; PACK; PUSH15` (`CallFlags.All = 0x0F`). Trailing
 
 Because `initialVerificationScript` travels in `Transaction.Script` (within `Transaction.MaxTransactionSize = 102,400` bytes) and is stored in a single native storage entry (within `98,304` bytes), large post-quantum controller scripts such as a 66,576-byte UOV-Is-pkc public key open cleanly while every witness remains within the `2,048`-byte ceiling.
 
-During `TriggerType.Verification`, when `accountId` has not yet been initialized (no version/script or proxy-index entry exists and no contract is deployed at `receivingAddress`), `SmartAccount.verify` extracts `initialVerificationScript` from the canonical `Transaction.Script` prefix without executing `Transaction.Script`, verifies `Hash160(initialVerificationScript) == accountId`, and runs `initialVerificationScript` in the current verification engine via read-only dynamic script loading with `accountVersion = 0`.
+During `TriggerType.Verification`, when `accountId` has not yet been initialized (no stored script or proxy-index entry exists and no contract is deployed at `receivingAddress`), `SmartAccount.verify` extracts `initialVerificationScript` from the canonical `Transaction.Script` prefix without executing `Transaction.Script`, verifies `Hash160(initialVerificationScript) == accountId`, and runs `initialVerificationScript` in the current verification engine via read-only dynamic script loading.
 
 During `TriggerType.Application`, `createAccount(verificationScript)` MUST enforce:
 
@@ -129,7 +129,7 @@ During `TriggerType.Application`, `createAccount(verificationScript)` MUST enfor
 3. Neither `accountId` nor `receivingAddress` has been initialized, and no contract is deployed at `receivingAddress`.
 4. Standard `CheckWitness(receivingAddress)` returns `true`.
 
-On success, `createAccount` persists `accountVersion = 1`, stores `verificationScript`, records the `receivingAddress -> accountId` proxy index, and emits `AccountCreated(accountId, receivingAddress)`.
+On success, `createAccount` stores `verificationScript`, records the `receivingAddress -> accountId` proxy index, and emits `AccountCreated(accountId, receivingAddress)`.
 
 ### 6. Verification, controller execution, and authorization semantics
 
@@ -140,26 +140,27 @@ When invoked during `TriggerType.Verification`, `SmartAccount.verify(accountId, 
 1. `Trigger == TriggerType.Verification`, `ScriptContainer` is a `Transaction`, `accountId` is non-zero, `proof` is non-empty, and controller nesting depth is less than `MaxControllerVerifyDepth` (`1`).
 2. Direct invocation from the proxy verification script: `CallingScriptHash == receivingAddress` and `EntryScriptHash == receivingAddress`.
 3. The transaction signer/witness entry for `receivingAddress` carries the exact 60-byte proxy `VerificationScript` for `accountId` and an `InvocationScript` consisting solely of one minimal `PUSHDATA` push whose bytes equal `proof`.
-4. The active controller script is resolved as the stored script at current `version >= 1` for an initialized account, or the canonical `createAccount` prefix script at `version = 0` for an uninitialized account.
+4. The active controller script is resolved as the stored script for an initialized account, or the canonical `createAccount` prefix script for an uninitialized account.
 
 `SmartAccount` executes the controller verification script in the same verification `ApplicationEngine` via read-only dynamic script loading (`LoadScriptFromNativeContractAsync`, `CallFlags.ReadOnly`, `rvcount = 1`), sharing the verification GAS budget, VM execution limits, read-only snapshot, and invocation stack:
 
-- Strict bytecode parsing (`new Script(script, true)`) runs under the verification GAS budget without a separate `System.Runtime.LoadScript` surcharge. If bytecode parsing fails, verification returns `false`.
+- Before parsing or loading the controller script, `SmartAccount` charges `LoadScriptPricePerByte * script.Length * execFeeFactor` against the verification GAS budget (matching `System.Runtime.LoadScript`'s per-byte load price), so insufficient GAS faults verification before parsing.
+- Uninitialized opening scripts are parsed in strict mode (`new Script(script, true)`); if bytecode parsing fails, verification returns `false`. Stored controller scripts were already strictly validated when saved by `createAccount` or `updateVerificationScript`, so they are loaded with `strictMode: false` (matching `NefFile` loading for deployed contracts).
 - The controller frame is loaded with `CallFlags.ReadOnly` (intersected with the caller's flags) and `rvcount = 1`, with `proof` pushed as the sole entry item on the controller script's evaluation stack.
 - Inside the controller frame, runtime script-hash queries observe:
   - `EntryScriptHash`: `receivingAddress` (the proxy script hash)
   - `CallingScriptHash`: `SmartAccount.Hash`
   - `ExecutingScriptHash`: `Hash160(controllerScript)` (the active controller script hash)
-- A per-engine `ControllerVerifyStack` frame recording `(accountId, accountVersion)` is pushed while the controller executes and popped on exit, scoping `SmartAccount.getSigningDigest()` to active controller verification and enforcing `MaxControllerVerifyDepth = 1`.
+- A per-engine `ControllerVerifyStack` recording the active `accountId` is pushed while the controller executes and popped on exit, scoping `SmartAccount.getSigningDigest()` to active controller verification and enforcing `MaxControllerVerifyDepth = 1`.
 - Controller uncaught `THROW`, `ABORT`, out-of-gas, VM limit violations, or leaving any number of items other than `1` on the evaluation stack (`rvcount = 1` mismatch) faults the verification engine and rejects witness verification.
 - When the controller returns cleanly with one stack item, `SmartAccount.verify` returns `true` if and only if that item has type `Boolean` and value `true`; returning `false` or any non-`Boolean` stack item returns `false`.
 
-### 7. Version-bound signing digest (`getSigningDigest`)
+### 7. Signing digest (`getSigningDigest`)
 
-Controller scripts that verify signatures against the transaction SHOULD call `SmartAccount.getSigningDigest()`, which returns a canonical 32-byte digest bound to the active verification context:
+Controller scripts that verify signatures against the transaction SHOULD call `SmartAccount.getSigningDigest()` (see [Security Considerations](#security-considerations) for opening transactions), which returns a canonical 32-byte digest bound to the active verification context:
 
 ```text
-digest = SHA256("NeoSA/Tx" || 0x01 || LE32(network) || core20 || accountId20 || BE64(version) || txHash32)
+digest = SHA256("NeoSA/Tx" || 0x01 || LE32(network) || core20 || accountId20 || txHash32)
 ```
 
 | Field | Bytes | Encoding |
@@ -169,7 +170,6 @@ digest = SHA256("NeoSA/Tx" || 0x01 || LE32(network) || core20 || accountId20 || 
 | `network` | 4 | Little-endian `UInt32` network magic |
 | `core20` | 20 | Wire-order `SmartAccount` contract hash |
 | `accountId20` | 20 | Wire-order `accountId` |
-| `version` | 8 | Big-endian `UInt64` (`0` during opening, `>= 1` once initialized) |
 | `txHash32` | 32 | Wire-order `Transaction.Hash` |
 
 Calling `getSigningDigest()` outside an active `SmartAccount` controller verification frame (when the engine's `ControllerVerifyStack` is empty or `ScriptContainer` is not a `Transaction`) MUST fault with `SA_SIGNING_CONTEXT_INVALID`.
@@ -183,7 +183,6 @@ Methods:
 | `createAccount` | `verificationScript: ByteArray` | `Void` | `All` |
 | `updateVerificationScript` | `accountId: Hash160, newVerificationScript: ByteArray` | `Void` | `All` |
 | `getVerificationScript` | `accountId: Hash160` | `ByteArray?` | `ReadStates` |
-| `getAccountVersion` | `accountId: Hash160` | `Integer` | `ReadStates` |
 | `getAccountAddress` | `accountId: Hash160` | `Hash160` | `None` |
 | `getSigningDigest` | *(none)* | `ByteArray` | `ReadStates` |
 | `verify` | `accountId: Hash160, proof: ByteArray` | `Boolean` | `ReadOnly` |
@@ -191,13 +190,13 @@ Methods:
 Events:
 
 - `AccountCreated(accountId: Hash160, receivingAddress: Hash160)`
-- `VerificationScriptUpdated(accountId: Hash160, scriptHash: Hash160, version: Integer)`
+- `VerificationScriptUpdated(accountId: Hash160, scriptHash: Hash160)`
 
-`updateVerificationScript(accountId, newVerificationScript)` requires `TriggerType.Application`, a non-zero `accountId`, an existing initialized account, a valid `newVerificationScript` differing from the currently stored script, and standard `CheckWitness(receivingAddress)`. It increments `accountVersion`, replaces the stored controller script, and emits `VerificationScriptUpdated(accountId, Hash160(newVerificationScript), newVersion)`.
+`updateVerificationScript(accountId, newVerificationScript)` requires `TriggerType.Application`, a non-zero `accountId`, an existing initialized account, a valid `newVerificationScript` differing from the currently stored script, and standard `CheckWitness(receivingAddress)`. It replaces the stored controller script and emits `VerificationScriptUpdated(accountId, Hash160(newVerificationScript))`.
 
 ### Address continuity example (informative)
 
-Let `I = Hash160(controllerV1)` be the account ID of a SmartAccount initially controlled by Falcon-padded-1024 key `K1`. The wallet stores `I` and derives `receivingAddress` from the 60-byte proxy script offline before funding. The user opens the account with `createAccount(controllerV1)` (signing at `version = 0`) and later rotates to `controllerV2` for key `K2` via `updateVerificationScript(I, controllerV2)` (signing with `K1` at `version = 1`). After rotation, `I`, the 60-byte proxy script, and `receivingAddress` are unchanged, while subsequent transactions must satisfy `controllerV2` at `version = 2`.
+Let `I = Hash160(controllerV1)` be the account ID of a SmartAccount initially controlled by Falcon-padded-1024 key `K1`. The wallet stores `I` and derives `receivingAddress` from the 60-byte proxy script offline before funding. The user opens the account with `createAccount(controllerV1)` and later rotates to `controllerV2` for key `K2` via `updateVerificationScript(I, controllerV2)` (signing with `K1`). After rotation, `I`, the 60-byte proxy script, and `receivingAddress` are unchanged, while subsequent transactions must satisfy `controllerV2`.
 
 ## Rationale
 
@@ -208,6 +207,14 @@ A constant native target and method let clients recognize SmartAccount proxy wit
 Existing traditional accounts retain their original scripts and witness behavior. `Helper.VerifyWitness` and `ApplicationEngine.CheckWitness` remain generic.
 
 Future implementations MUST preserve the 60-byte proxy script format, native target, method name, argument order, `CallFlags.ReadOnly`, single Boolean return, and `accountId` derivation for existing addresses. Upgrades MUST NOT rederive `accountId` from a replacement controller script.
+
+## Security Considerations
+
+An initial controller verification script MUST bind its authorization proof to the transaction (for example via `SmartAccount.getSigningDigest()` or `System.Crypto.CheckSig`).
+
+Because `createAccount` permits trailing instructions (enabling atomic open-and-pay transactions), a transaction-independent proof (such as a hash-lock, `PUSHT`, or state-only check) lets an observer who sees the pending opening transaction in the mempool front-run it with the same `createAccount(initialVerificationScript)` prefix followed by an asset transfer or `updateVerificationScript`. The victim's original transaction can still pass witness verification against the stored script and then fault during execution with `SA_ACCOUNT_ALREADY_EXISTS`, wasting its fees.
+
+Pre-funding `receivingAddress` before `createAccount` is confirmed on-chain is only safe when the initial controller's proof is bound to the transaction.
 
 ## Test Cases
 
@@ -263,4 +270,4 @@ cde0b66c7241627d5b5227160000006a00409e726b9c736b12976a78ca97ab400940
 
 ## Implementations
 
-The reference C# implementation is in `neo-project/neo` (`src/Neo/SmartContract/Native/SmartAccount.cs` and `src/Neo/SmartContract/Native/SmartAccountProtocol.cs`), providing `SmartAccountProtocol.CreateProxyScript`, `IsProxyVerificationScript`, `GetAccountAddress`, `TryReadCreateAccountPrefix`, and `ComputeSigningDigest`.
+The reference C# implementation is in `neo-project/neo` (`src/Neo/SmartContract/Native/SmartAccount.cs`), providing `SmartAccount.CreateProxyScript`, `IsProxyVerificationScript`, `GetAccountAddress`, `TryReadCreateAccountPrefix`, and `ComputeSigningDigest`.
