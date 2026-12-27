@@ -120,7 +120,7 @@ Here `11 C0 1F` encodes `PUSH1; PACK; PUSH15` (`CallFlags.All = 0x0F`). Trailing
 
 Because `initialVerificationScript` travels in `Transaction.Script` (within `Transaction.MaxTransactionSize = 102,400` bytes) and is stored in a single native storage entry (within `98,304` bytes), large post-quantum controller scripts such as a 66,576-byte UOV-Is-pkc public key open cleanly while every witness remains within the `2,048`-byte ceiling.
 
-During `TriggerType.Verification`, when `accountId` has not yet been initialized (no version/script or proxy-index entry exists and no contract is deployed at `receivingAddress`), `SmartAccount.verify` extracts `initialVerificationScript` from the canonical `Transaction.Script` prefix without executing `Transaction.Script`, verifies `Hash160(initialVerificationScript) == accountId`, and runs `initialVerificationScript` in the verification sub-engine with `accountVersion = 0`.
+During `TriggerType.Verification`, when `accountId` has not yet been initialized (no version/script or proxy-index entry exists and no contract is deployed at `receivingAddress`), `SmartAccount.verify` extracts `initialVerificationScript` from the canonical `Transaction.Script` prefix without executing `Transaction.Script`, verifies `Hash160(initialVerificationScript) == accountId`, and runs `initialVerificationScript` in the current verification engine via read-only dynamic script loading with `accountVersion = 0`.
 
 During `TriggerType.Application`, `createAccount(verificationScript)` MUST enforce:
 
@@ -142,13 +142,17 @@ When invoked during `TriggerType.Verification`, `SmartAccount.verify(accountId, 
 3. The transaction signer/witness entry for `receivingAddress` carries the exact 60-byte proxy `VerificationScript` for `accountId` and an `InvocationScript` consisting solely of one minimal `PUSHDATA` push whose bytes equal `proof`.
 4. The active controller script is resolved as the stored script at current `version >= 1` for an initialized account, or the canonical `createAccount` prefix script at `version = 0` for an uninitialized account.
 
-`SmartAccount` executes the controller verification script in an isolated read-only `TriggerType.Verification` sub-engine:
+`SmartAccount` executes the controller verification script in the same verification `ApplicationEngine` via read-only dynamic script loading (`LoadScriptFromNativeContractAsync`, `CallFlags.ReadOnly`, `rvcount = 1`), sharing the verification GAS budget, VM execution limits, read-only snapshot, and invocation stack:
 
-- Script-load byte cost is metered on the parent engine before bytecode parsing.
-- The sub-engine runs on a cloned read-only snapshot (never committed) with `persistingBlock = null`, `CallFlags.ReadOnly`, remaining verification gas capped at `Helper.MaxVerificationGas`, and incremented controller nesting depth (`depth + 1`).
-- Exact femtoGAS consumption from the sub-engine is charged back to the parent engine.
-- `proof` is pushed as the sole entry item on the controller script's evaluation stack.
-- Verification succeeds if and only if the sub-engine finishes in `VMState.HALT` with `ResultStack.Count == 1` and a top item of type `Boolean` equal to `true`.
+- The `System.Runtime.LoadScript` base and per-byte fee is metered on the verification engine before strict bytecode parsing (`new Script(script, true)`). If bytecode parsing fails, verification returns `false`.
+- The controller frame is loaded with `CallFlags.ReadOnly` (intersected with the caller's flags) and `rvcount = 1`, with `proof` pushed as the sole entry item on the controller script's evaluation stack.
+- Inside the controller frame, runtime script-hash queries observe:
+  - `EntryScriptHash`: `receivingAddress` (the proxy script hash)
+  - `CallingScriptHash`: `SmartAccount.Hash`
+  - `ExecutingScriptHash`: `Hash160(controllerScript)` (the active controller script hash)
+- A per-engine `ControllerVerifyStack` frame recording `(accountId, accountVersion)` is pushed while the controller executes and popped on exit, scoping `SmartAccount.getSigningDigest()` to active controller verification and enforcing `MaxControllerVerifyDepth = 1`.
+- Controller `THROW`, `ABORT`, out-of-gas, VM limit violations, or leaving any number of items other than `1` on the evaluation stack (`rvcount = 1` mismatch) faults the verification engine and rejects witness verification.
+- When the controller returns cleanly with one stack item, `SmartAccount.verify` returns `true` if and only if that item has type `Boolean` and value `true`; returning `false` or any non-`Boolean` stack item returns `false`.
 
 ### 7. Version-bound signing digest (`getSigningDigest`)
 
@@ -168,7 +172,7 @@ digest = SHA256("NeoSA/Tx" || 0x01 || LE32(network) || core20 || accountId20 || 
 | `version` | 8 | Big-endian `UInt64` (`0` during opening, `>= 1` once initialized) |
 | `txHash32` | 32 | Wire-order `Transaction.Hash` |
 
-Calling `getSigningDigest()` outside an active `SmartAccount` controller verification sub-engine MUST fault with `SA_SIGNING_CONTEXT_INVALID`.
+Calling `getSigningDigest()` outside an active `SmartAccount` controller verification frame (when the engine's `ControllerVerifyStack` is empty or `ScriptContainer` is not a `Transaction`) MUST fault with `SA_SIGNING_CONTEXT_INVALID`.
 
 ### 8. Native contract ABI
 
