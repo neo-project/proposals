@@ -144,7 +144,7 @@ When invoked during `TriggerType.Verification`, `SmartAccount.verify(accountId, 
 
 `SmartAccount` executes the controller verification script in the same verification `ApplicationEngine` via read-only dynamic script loading (`LoadScriptFromNativeContractAsync`, `CallFlags.ReadOnly`, `rvcount = 1`), sharing the verification GAS budget, VM execution limits, read-only snapshot, and invocation stack:
 
-- The `System.Runtime.LoadScript` base and per-byte fee is metered on the verification engine before strict bytecode parsing (`new Script(script, true)`). If bytecode parsing fails, verification returns `false`.
+- Strict bytecode parsing (`new Script(script, true)`) runs under the verification GAS budget without a separate `System.Runtime.LoadScript` surcharge. If bytecode parsing fails, verification returns `false`.
 - The controller frame is loaded with `CallFlags.ReadOnly` (intersected with the caller's flags) and `rvcount = 1`, with `proof` pushed as the sole entry item on the controller script's evaluation stack.
 - Inside the controller frame, runtime script-hash queries observe:
   - `EntryScriptHash`: `receivingAddress` (the proxy script hash)
