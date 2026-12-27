@@ -151,7 +151,7 @@ When invoked during `TriggerType.Verification`, `SmartAccount.verify(accountId, 
   - `CallingScriptHash`: `SmartAccount.Hash`
   - `ExecutingScriptHash`: `Hash160(controllerScript)` (the active controller script hash)
 - A per-engine `ControllerVerifyStack` frame recording `(accountId, accountVersion)` is pushed while the controller executes and popped on exit, scoping `SmartAccount.getSigningDigest()` to active controller verification and enforcing `MaxControllerVerifyDepth = 1`.
-- Controller `THROW`, `ABORT`, out-of-gas, VM limit violations, or leaving any number of items other than `1` on the evaluation stack (`rvcount = 1` mismatch) faults the verification engine and rejects witness verification.
+- Controller uncaught `THROW`, `ABORT`, out-of-gas, VM limit violations, or leaving any number of items other than `1` on the evaluation stack (`rvcount = 1` mismatch) faults the verification engine and rejects witness verification.
 - When the controller returns cleanly with one stack item, `SmartAccount.verify` returns `true` if and only if that item has type `Boolean` and value `true`; returning `false` or any non-`Boolean` stack item returns `false`.
 
 ### 7. Version-bound signing digest (`getSigningDigest`)
