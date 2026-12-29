@@ -10,135 +10,142 @@ Created: 2026-12-11
 
 ## Abstract
 
-This proposal defines how a Neo N3 wallet discovers which signing requests a device can process and what the user confirms on the device. It separates the largest item a signer can handle from the size of the complete invocation. It covers account signing, message verification, transport framing and firmware verification.
+This proposal defines how a Neo N3 host wallet discovers which post-quantum signing algorithms and payload sizes a hardware signer supports, what structured fields the device displays for confirmation, how kilobyte-scale payloads are framed over constrained physical transports, and how device firmware is authenticated. It aligns with `HF_Iara` `CryptoLib` and the two-script `SmartAccount` model.
 
 ## Motivation
 
-Post-quantum signatures alter hardware-wallet engineering across buffer sizes, transport bandwidth, RAM limits, and firmware trust anchors:
+Post-quantum keys and signatures change hardware-wallet constraints across SRAM budgets, transport links, clear-signing screens, and bootloader trust anchors:
 
-1. **Variable payment size.** A single ML-DSA-65 opening invocation occupies `5,266` B. A later single-key invocation occupies `3,313` B. Both have a 60-byte verification script.
-2. **Heterogeneous secure-element limits:** Legacy hardware devices may support only ECDSA (`01`/`02`), mid-tier devices may support `04` (`ML-DSA-65`) up to specific witness limits while rejecting `03` (`UOV`), and unauthenticated devices must never mislead hosts about post-quantum capability.
-3. **High-stakes governance clear signing:** Under `SmartAccount`, blind digest signing exposes users to silent key rotation (`0x01`), threshold takeover (`0x02`), guardian replacement (`0x06`), or unbounded AI-session authorization (`0x04`). Devices must decode exact domain tags and governance parameters on their trusted screen.
-4. **Classical firmware updates break quantum security:** Protecting keys with `ML-DSA-65` while flashing firmware signed solely with ECDSA leaves a device vulnerable to forged firmware upgrades.
+1. **Asymmetric payload sizes:** A `uov-is-pkc` signature is only `96` bytes, while its compressed public key is `66,576` bytes (`66,729` B `createAccount` script). A `falcon-padded-1024` signature is `1,280` bytes (`1,283` B push) and its public key is `1,793` bytes (`1,950` B `createAccount` script).
+2. **Heterogeneous device capabilities:** Legacy devices support only classical ECDSA; mid-tier devices may support `falcon-padded-1024` and `sqisign-i` within `2,048`-byte witnesses while declining `66,576`-byte `uov-is-pkc` keys.
+3. **High-stakes controller rotation:** Blind digest signing exposes users to silent `SmartAccount.updateVerificationScript` hijacks or malicious `createAccount` trailing transfers. Devices must reconstruct signing preimages internally and display parsed fields.
+4. **Quantum-safe firmware updates:** Protecting funds with post-quantum keys while accepting ECDSA-only firmware updates leaves a bootloader downgrade gap.
 
 ## Specification
 
-Related drafts pending NEP numbering: [Post-Quantum Signature Algorithms for Neo N3](https://github.com/neo-project/proposals/issues/246), [SmartAccount Witness-First Native Account](https://github.com/neo-project/proposals/issues/247), [Post-Quantum Wallet Key Derivation](https://github.com/neo-project/proposals/issues/258).
+Related drafts pending NEP numbering: [Post-Quantum Signature Algorithms for Neo N3](https://github.com/neo-project/proposals/issues/246), [SmartAccount Verification Script](https://github.com/neo-project/proposals/issues/256), [SmartAccount Native Account Protocol](https://github.com/neo-project/proposals/issues/247), [Post-Quantum Wallet Key Derivation](https://github.com/neo-project/proposals/issues/258).
 
-The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **SHOULD**, **SHOULD NOT**, **RECOMMENDED**, **MAY**, and **OPTIONAL** in this document are to be interpreted as described in RFC 2119. This specification inherits scheme identifiers `01`–`07`, wire limits (`witnessInvocationMaxBytes = 67,072`), and `profileDigest = 66d442ce4b7a4ed554b69515413a15adbdc30da6840215094b4bc864777e36d6` (`REQ-SA-ENC-004`..`005`) from `nep-pq-native-witness`, and `SmartAccount` domain preimages (`DsaTx`, `DsaAdmin`, `DsaGuardian`, `DsaMsg`) from `nep-smartaccount`. It defines strictly a Layer-2 host/device protocol with zero consensus changes.
+The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **SHOULD**, **SHOULD NOT**, **RECOMMENDED**, **MAY**, and **OPTIONAL** in this document are to be interpreted as described in RFC 2119. This specification defines a host/device protocol with zero consensus changes.
 
 ### 1. Verifiable Device Capability Declaration
 
 #### 1.1 Capability Object Schema
 
-Every conforming signer MUST return a capability object authenticated via a device attestation signature or mutually authenticated secure channel:
+Every conforming signer MUST return a capability object authenticated via device attestation signature or mutually authenticated secure channel:
 
 ```json
 {
-  "schemes": [1, 2, 4],
-  "maxWitnessBytes": 4096,
-  "maxInvocationBytes": 6144,
-  "maxPreimageBytes": 256,
+  "algorithms": ["secp256r1", "secp256k1", "falcon-padded-1024", "sqisign-i"],
+  "maxSignatureBytes": 1280,
+  "maxWitnessInvocationBytes": 2048,
+  "maxTxScriptBytes": 102400,
   "supportsStreamingHash": true,
   "firmwarePqVerified": true
 }
 ```
 
-#### 1.2 Fail-Closed Validation Rules & Modular Capability Boundary
+#### 1.2 Fail-Closed Validation Rules
 
-A host MUST query the SmartAccount service at the target network and check its activation, scheme status and current authority. A device MUST refuse an account signing request when discovery is unavailable.
+Host wallets MUST enforce all five checks before dispatching signing requests:
 
-Host wallets MUST enforce all five checks before dispatching any key-derivation or signing request:
-
-1. **Scheme membership:** `schemes` MUST be a non-empty subset of network-recognized non-banned scheme IDs in `0x01`–`0xFF` (baseline `{1, 2, 3, 4, 6, 7}` plus any active/retiring scheme descriptor discovered from `getSchemeInfo`); scheme `05` (`FN-DSA-512-reserved`), `00`, or unknown IDs without registered wire sizes MUST cause immediate device rejection.
-2. **Self-consistency check:** `maxWitnessBytes` bounds any single returned/streamed witness item (`P(pk)`, `P(sig)`, or `P(proofBlob)`), while `maxInvocationBytes` bounds the complete `InvocationScript`. Hosts MUST reject self-contradictory capability objects (for example, declaring `03` (`66,679` B opening invocation, `66,581` B `P(pk)`) while advertising `maxInvocationBytes < 66,679` or `maxWitnessBytes < 66,581`, or declaring `04` (`3,312` B `P(sig)`) while advertising `maxWitnessBytes < 3,312`).
-3. **Unauthenticated downgrade floor:** An unauthenticated or unsigned capability declaration MUST default the host session to classic-only (`[1, 2]`) with an explicit security warning and MUST NOT authorize PQ signing.
-4. **Live chain alignment (`Active` vs. `Retiring` vs. `Reserved`):** Even when a device advertises a `Reserved (0)` scheme (e.g. `03`, `06`, `07`), hosts and devices MUST block all key generation, registration, and signing for `Reserved (0)` schemes on the target network. For `Retiring (2)` schemes on the target network, hosts and devices MUST block new key registration, `bootstrapAccount` (single-key `0x01` and direct threshold `0x04`), new custody or recovery targets, new session grants, and additions to threshold or guardian rosters, while PERMITTING outbound spend and custody-migration signing (`DsaTx`, and `DsaAdmin(0x01)` old-key authorization) accompanied by a mandatory `"RETIRING SCHEME — MIGRATE"` trusted-display warning.
-5. **Deterministic pre-flight refusal:** If a requested transaction or witness item exceeds `maxInvocationBytes` or `maxWitnessBytes`, the host MUST fail closed prior to transport transmission.
+1. **Algorithm membership:** `algorithms` MUST be a non-empty subset of canonical lowercase identifiers (`"secp256r1"`, `"secp256k1"`, `"ed25519"`, `"falcon-padded-1024"`, `"uov-is-pkc"`, `"sqisign-i"`). Unknown strings or uppercase variants MUST be rejected.
+2. **Self-consistency:** `maxSignatureBytes` MUST be large enough for every declared algorithm (`>= 1280` for `falcon-padded-1024`, `>= 200` for `sqisign-i`, `>= 96` for `uov-is-pkc`, `>= 64` for ECDSA). `maxWitnessInvocationBytes` MUST NOT exceed `Witness.MaxInvocationScript` (`2,048` B at `HF_Iara`), and `maxTxScriptBytes` MUST NOT exceed `Transaction.MaxTransactionSize` (`102,400` B).
+3. **Unauthenticated downgrade floor:** An unauthenticated capability response MUST restrict the session to classical algorithms (`["secp256r1", "secp256k1"]`) with an explicit warning and MUST NOT authorize post-quantum signing.
+4. **SQIsign-I readiness disclosure:** Because software `sqisign-i` signing is experimental (`NEOEXP001`, side-channel resistance not established), hardware signers advertising `"sqisign-i"` SHOULD disclose whether constant-time hardware countermeasures have been audited.
+5. **Pre-flight refusal:** If a signature, invocation script, or transaction script exceeds the device's declared limit, the host MUST fail closed before transmission.
 
 ### 2. Trusted-Display Clear-Signing Contract
 
-#### 2.1 Prohibition on Blind Consensus Digest Signing
+#### 2.1 No Blind Signing of Consensus Digests
 
-Hardware signers MUST NOT sign raw caller-supplied 32-byte digests for consensus domains (`DsaTx`, `DsaAdmin`, `DsaGuardian`, `DsaMsg`). Instead, the host MUST stream the structured domain inputs (and transaction/action parameters), and the device MUST validate UTF-8, well-formedness, and absence of ASCII control or bidirectional-override characters on `appDomain` strings, reconstruct the exact SHA-256 domain preimage internally, verify `schemeId` matches the selected signing key, display verified fields on a non-bypassable physical display, and require explicit hardware button confirmation before returning exact fixed-length signature bytes (`64`, `64`, `96`, `3,309`, `666`, or `7,856` B). With a single owner signing a self-paid transaction and an empty `authProof`, the device confirms `DsaTx` once. Rotation also requires the new key to sign `DsaAdmin(Rotate)`. In threshold mode each selected signer confirms its own contribution.
+Hardware signers MUST NOT sign caller-supplied raw 32-byte digests for transaction authorization. Hosts stream structured transaction inputs; devices reconstruct the signed message internally, display verified fields on a non-bypassable screen, and require physical confirmation before returning raw signature bytes (`64`, `96`, `200`, or `1,280` B).
 
-#### 2.2 Mandatory Displayed Fields by Domain
+Two signing message formats exist on Neo N3:
 
-| Domain | Preimage (B) | Mandatory Clear-Display Fields |
-|---|---|---|
-| `DsaTx` | `101` | Network, `core20`, `accountId` / `proxyAddress`, `(epoch, rosterGen)`, `raw32(tx.Hash)`, sponsor fee & expiry if full tx parsed |
-| `DsaAdmin` (`0x01`–`0x08`) | `105` | Network, `core20`, `accountId`, `(epoch, rosterGen)`, exact `actionTag` name (`Rotate`, `ProposeThreshold`, `CancelThreshold`, `GrantSession`, `RevokeSession`, `SetGuardians`, `CancelRecovery`, `RevokeAllSessions`), plus exact action parameters: `expiryBlock` on `{0x01, 0x02, 0x04, 0x05, 0x06, 0x08}`, `rid32` on `{0x03, 0x07}`, `guardianGen` on `0x06`, `sessionEpoch` on `{0x04, 0x08}`, and `newSchemeId`/`newKeyHash`, `(M, N)`/`members`, or `sessionKeyHash`/`scopeMode`/`allowedContract`/`maxFeePerTx`/`validUntilBlock` as applicable |
-| `DsaGuardian` | `108` | Network, `core20`, `accountId`, `(epoch, guardianGen)`, `newSchemeId`, `newKeyHash`, `expiryBlock` |
-| `DsaMsg` | `134` | Network, `accountId`, `(epoch, rosterGen)`, UTF-8 `appDomain` (`1..256` B), `payloadHash32` |
+- **Standard / direct witness (`tx.GetSignData`):** `36` bytes (`LE32(networkMagic) || txHash32`).
+- **`SmartAccount` controller (`SmartAccount.getSigningDigest()`):** `85`-byte preimage hashed with single SHA-256:
+  ```text
+  digest = SHA256("NeoSA/Tx" || 0x01 || LE32(networkMagic) || core20 || accountId20 || txHash32)
+  ```
 
-When an action payload uses a digest not fully inspectable on constrained hardware (e.g., an arbitrary multi-call `tx.Script` exceeding device parser memory), the device MUST display an explicit `"Unparsed Script / Hash-Only Confirmation"` warning alongside `raw32(tx.Hash)` or `payloadHash32`.
+#### 2.2 Mandatory Displayed Fields
 
-### 3. Chunked Transport Framing & Streaming Hashing
+| Flow | Required Clear-Display Fields |
+|---|---|
+| Standard transaction | Network, signer address, `SystemFee` + `NetworkFee`, `ValidUntilBlock`, `txHash32`, parsed transfer summary (or `"Unparsed Script / Hash-Only Confirmation"` warning) |
+| `SmartAccount.createAccount` | Network, `core20`, `accountId` / receiving address, `initialVerificationScript` hash, explicit warning if any trailing instructions follow the canonical `createAccount` prefix |
+| `SmartAccount.updateVerificationScript` | Network, `core20`, `accountId` / receiving address, current `controllerScriptHash`, new `controllerScriptHash` (and parsed algorithm/threshold summary if recognized), prominent rotation warning |
+| Off-chain dApp login | Network, `accountId`, live `controllerScriptHash`, sanitized UTF-8 `domain` (rejecting ASCII control and bidirectional-override characters), `nonce`, `expiryUnixSeconds` |
 
-To transfer kilobyte-scale public keys, proofs, and signatures deterministically over constrained physical links without unbounded heap allocation:
+### 3. Chunked Transport Framing and Streaming Hashing
 
-#### 3.1 Fixed 16-Byte Chunk Header & Per-Transport Payload Sizing
+#### 3.1 Fixed 16-Byte Chunk Header
 
-Every transport frame carries an explicit **16-byte** header `ASCII("SA") [2 B: 0x53 0x41] || U32BE(sessionId) || U32BE(totalBytes) || U16BE(totalChunks) || U16BE(chunkIndex) || U16BE(chunkLen)` (`2 + 4 + 4 + 2 + 2 + 2 = 16` B) followed by `chunkLen` payload bytes, yielding usable payload capacities of `48` B (64 B USB HID report), `239` B (255 B ISO 7816 short APDU data), `228` B (247 B BLE MTU -> 244 B ATT payload), and `224` B (240 B animated QR frame):
+Every multi-frame message uses a 16-byte header:
 
-| Scheme and payload | Total Payload (B) | USB HID (`48` B usable) | ISO 7816 APDU (`239` B usable) | BLE ATT (`228` B usable) | QR Frame (`224` B usable) |
+```text
+ASCII("SA") [0x53 0x41] || U32BE(sessionId) || U32BE(totalBytes)
+|| U16BE(totalChunks) || U16BE(chunkIndex) || U16BE(chunkLen)
+```
+
+Usable payload capacities: `48` B (64 B USB HID report), `239` B (255 B ISO 7816 short APDU), `228` B (247 B BLE MTU / 244 B ATT), and `224` B (240 B animated QR frame).
+
+| Payload | Total Bytes | USB HID (`48` B) | ISO 7816 APDU (`239` B) | BLE ATT (`228` B) | QR Frame (`224` B) |
 |---|---:|---:|---:|---:|---:|
-| `04` SmartAccount `0x01` Inv | `5,266` | `110` | `23` | `24` | `24` |
-| `04` SmartAccount `0x00` Inv | `3,313` | `70` | `14` | `15` | `15` |
-| `07` SmartAccount `0x01` Inv (Reserved) | `7,893` | `165` | `34` | `35` | `36` |
-| `03` UOV Native pk (Reserved) | `66,576` | `1,387` | `279` | `292` | `298` |
+| `uov-is-pkc` signature | `96` | `2` | `1` | `1` | `1` |
+| `sqisign-i` signature | `200` | `5` | `1` | `1` | `1` |
+| `falcon-padded-1024` signature | `1,280` | `27` | `6` | `6` | `6` |
+| `falcon-padded-1024` public key | `1,793` | `38` | `8` | `8` | `9` |
+| `falcon-padded-1024` `createAccount` script | `1,950` | `41` | `9` | `9` | `9` |
+| `uov-is-pkc` public key | `66,576` | `1,387` | `279` | `292` | `298` |
+| `uov-is-pkc` `createAccount` script | `66,729` | `1,391` | `280` | `293` | `298` |
 
-Hardware wallets SHOULD prioritize scheme `04` (`ML-DSA-65-pure`) at launch; support for `03` (`UOV-Is-pkc`, `66,576` B pk) MUST remain disabled on memory-constrained devices until bounded-RAM streaming key/signature processing is demonstrated and verified.
+Memory-constrained signers SHOULD prioritize `falcon-padded-1024` and keep `uov-is-pkc` disabled until bounded-SRAM streaming key/signing support is verified.
 
-#### 3.2 Mandatory Reassembly Integrity
+#### 3.2 Reassembly Integrity
 
-1. Every multi-frame message MUST encode `(sessionId, totalBytes, totalChunks, chunkIndex, chunkBytes)` with strictly sequential chunk indices (`0 .. totalChunks - 1`) and no unverified gaps or trailing bytes.
-2. Upon reassembly—whether buffered or incrementally hashed inside bounded SRAM (`supportsStreamingHash = true`)—the receiver MUST verify whole-message SHA-256 against the session manifest checksum and fail closed on any corruption, timeout, or sequence mismatch.
+1. Chunk indices MUST run strictly sequentially `0 .. totalChunks - 1` with no gaps, duplicates, or trailing bytes.
+2. On completion (buffered or streaming-hashed), the receiver MUST verify whole-message SHA-256 against the session manifest checksum and fail closed on mismatch, timeout, or sequence error.
 
-### 4. Firmware Verification & Side-Channel Requirements
+### 4. Firmware Verification and Side-Channel Requirements
 
-1. **Post-quantum firmware authentication:** Every hardware device advertising PQ schemes MUST authenticate firmware updates over `SHA256(firmwareImage)` using an active network-recognized PQ scheme (`ML-DSA-65-pure` `04` at launch, or any subsequent `Active (1)` PQ scheme `!= 05`; `Reserved` or `Retiring` PQ schemes MUST NOT satisfy fresh firmware PQ quorum checks) against a manufacturer-anchored vendor key, and MAY require multi-family hybrid co-signatures (e.g., Lattice `04` + Hash `07`, or a complete classical co-signature tuple). Accepting classic-only or partial classic firmware signatures once PQ firmware protection is active is forbidden; transition periods MUST be disclosed truthfully.
-2. **Anti-downgrade monotonic counter:** Bootloaders MUST bind firmware images to a strictly monotonic firmware version counter and reject rollback attempts fail-closed.
-3. **Side-channel resistance:** Implementations generating or signing with PQ keys MUST employ constant-time arithmetic, masking/blinding over secret polynomials and rejection-sampling loops, and zeroized ephemeral RAM buffers immediately after signing.
-
-### Returning to single-key control
-
-For a threshold return, the device MUST recognize `M=0, N=1`, display the target scheme and 32-byte `custodyKeyHash`, and verify that the only proposed target matches the current threshold-mode account. Check both direct transaction and independent management signing flows. Reject an empty target, a different target or a missing state binding. A return requires current quorum approval and a waiting period. Clearing guardians has separate semantics.
+1. **Post-quantum firmware signatures:** Devices setting `firmwarePqVerified: true` MUST verify `SHA256(firmwareImage)` with a manufacturer-pinned post-quantum key (`falcon-padded-1024` recommended, or `uov-is-pkc` / hybrid co-signature). Accepting classical-only firmware updates after enabling PQ verification is forbidden.
+2. **Anti-downgrade counter:** Bootloaders MUST enforce a strictly monotonic firmware version counter and reject rollbacks fail-closed.
+3. **Side-channel resistance:** Key generation and signing SHOULD employ constant-time arithmetic, blinding/masking, and immediate zeroization of ephemeral secret buffers.
 
 ## Rationale
 
-The host can assemble the proof outside the device. During opening the device verifies the key binding and signs the transaction digest. Later it confirms the same account ID, verifies live authority and returns a signature. The host builds one proof push in either case.
-
-Separating hardware signer rules from `neo-pq-keystore` keeps host/device transport framing, clear-signing displays, and vendor firmware verification cleanly decoupled from software keystore formats. Prohibiting blind raw-digest signing for `DsaTx`, `DsaAdmin`, `DsaGuardian`, and `DsaMsg` eliminates entire classes of compromised-host attacks where malware trick-signs custody rotations or unbounded session grants. Enforcing `ML-DSA-65-pure` firmware verification closes the classic bootloader downgrade gap.
+Separating device limits (`maxSignatureBytes`, `maxWitnessInvocationBytes`, `maxTxScriptBytes`), structured clear signing, chunked framing, and firmware verification into one transport-layer protocol keeps software keystore and consensus specifications independent of hardware form factors.
 
 ## Backwards Compatibility
 
-Classic hardware wallets supporting only `secp256r1` (`01`) and `secp256k1` (`02`) continue functioning identically; hosts lacking PQ device capability simply treat unauthenticated or classic-only devices as `[1, 2]` and check the requested signing domain. Zero consensus encodings or `profileDigest` fields are modified.
+Classical ECDSA hardware wallets continue working unchanged; hosts treat devices without authenticated PQ capability objects as `["secp256r1", "secp256k1"]`.
 
 ## Test Cases
 
-### TC-1: Capability Matching & Rejection Matrix
+### TC-1: Capability Matching and Rejection Matrix
 
-Given device capability `{"schemes":[1,2,4],"maxWitnessBytes":4096,"maxInvocationBytes":6144,"maxPreimageBytes":256,"supportsStreamingHash":true,"firmwarePqVerified":true}`:
+Given `{"algorithms":["secp256r1","secp256k1","falcon-padded-1024","sqisign-i"],"maxSignatureBytes":1280,"maxWitnessInvocationBytes":2048,"maxTxScriptBytes":102400,"supportsStreamingHash":true,"firmwarePqVerified":true}`:
 
-- Scheme `04` fits the device when the host assembles the opening invocation (5,266 B) or later invocation (3,313 B) and the device returns the signature (3,312 B including the push prefix). An explicit request to stream a whole 5,266-byte invocation as one item exceeds 4,096 B and MUST be rejected.
-- Dispatching `03` (`UOV` `66,679 > 6,144`) or SmartAccount `10-of-10` `04` single-device full witness (`33,096 > 6,144`): **Refused** pre-flight (note: in an M-of-N threshold ceremony, each participant device signs the 101 B `DsaTx` preimage and returns only its own `3,309` B signature!).
-- Declaring scheme `05` or claiming `03` with `maxInvocationBytes = 6144`: **Rejected** as invalid capability object.
+- Signing a `1,280`-byte `falcon-padded-1024` signature (`1,283`-byte push) or `200`-byte `sqisign-i` signature (`202`-byte push): **Accepted**.
+- Requesting a `uov-is-pkc` signature (not listed in `algorithms`) or a `2,100`-byte invocation (`> 2,048` B): **Refused** pre-flight.
+- Declaring `"falcon-padded-1024"` with `maxSignatureBytes: 1024`: **Rejected** as self-contradictory.
+- Declaring an unknown or uppercase identifier such as `"FALCON-1024"`: **Rejected**.
 
-### TC-2: Post-Quantum Firmware Verification KAT (`04` ML-DSA-65)
+### TC-2: `falcon-padded-1024` Firmware Verification KAT
 
-Using the scheme `04` key derived from the `nep-pq-key-derivation` fixture `xi(04, 0, 0)` (`SHA256(pk) = 5ae25477e0a9fcae12f3785c58298a26678961d7ca3cc5f5e9633b90c51e3c61`):
+Using the deterministic `falcon-padded-1024` KAT keypair (`SHA256(pk) = 2c433a3a7032e8e9fde0d2ab82d1b4d53698078a9c37f7877d12536943fb9adf`, `1,793` B):
 
-- Synthetic firmware image SHA-256: `dae304547aa6c1dc5a8cc911c2072ba886cf41b73d4b16b045bd7afdf6026eab`
-- Valid deterministic `3,309`-byte `ML-DSA-65-pure` signature (FIPS 204 `rnd = 0x00^32`, empty context `""`): `SHA256(sig) = a947944ea30549397fab7e7db39167c80dd2c62d2870f586cd149587d0359fd2`
-- Negative checks: flipping 1 bit of image hash or signature, passing a classic-only firmware signature when `firmwarePqVerified == true`, or replaying an older monotonic firmware counter MUST halt flash/boot fail-closed.
+- Synthetic firmware digest `SHA256("neo-pq-test/firmware-image-v1")`: `d01e4b8fe017a6a1f246a113a4f6660a5a5490d2b59eb93c39f4361547c798ad`
+- Valid `1,280`-byte signature (`TrimEnd(0)` length `1,275` B): `SHA256(sig) = a06d523b285660a9b77fa5a3a95841d8b85094e8e4c875ccbaf8083c8108daf0`
+- Flipping any bit in the digest or signature, supplying a classical-only signature when `firmwarePqVerified == true`, or supplying an older version counter MUST halt flashing/boot fail-closed.
 
-### TC-3: Clear-Signing Domain Isolation & Chunk Reassembly
+### TC-3: Clear-Signing Preimage and Chunk Reassembly
 
-1. (a) Clear-signing a structured `DsaAdmin(0x04 GrantSession)` governance request (`105` B reconstructed domain preimage, excluding the separate action fields and transport metadata) MUST reconstruct `SHA256(preimage) == 517deebe314f21c55a671181c810b86c0dcb02c12df423d9d79cda00c472e69e` (`vectors.json`), display `scopeMode`, `allowedContract`, `maxFeePerTx`, `validUntilBlock`, `expiryBlock`, and `sessionEpoch`, and stream back the `3,309`-byte raw `ML-DSA-65` signature across `14` APDU chunks (`13 * 239 + 202 = 3,309` B); (b) streaming the complete `5,266`-byte opening `04` invocation script across `23` APDU chunks (`22 * 239 + 8 = 5,266` B) MUST verify whole-message SHA-256 on reassembly.
-2. Submitting an unframed 32-byte raw digest for consensus signing or dropping/corrupting chunk #12 of 23 MUST fail closed without emitting a signature.
-3. All implementations MUST bind `profileDigest = 66d442ce4b7a4ed554b69515413a15adbdc30da6840215094b4bc864777e36d6`.
+1. Streaming the structured inputs for `SmartAccount.getSigningDigest()` (`network = 860833102`, `core20 = 8480150c393799ced53e53c5fa7e7d22f0c38d39`, `accountId = cf28274d86cfdd0b9557132623b58edebbc7f396`, `txHash32 = 00..1f`) MUST reconstruct the exact `85`-byte preimage and digest `a2f8b0f2036113bdbdae264bf5634c1e8f28b5bce6ac7ead92e21e2a89de30c3`.
+2. Returning a `1,280`-byte `falcon-padded-1024` signature over ISO 7816 short APDU uses exactly `6` chunks (`5 * 239 + 85 = 1,280` B).
+3. Submitting a bare 32-byte raw digest for transaction signing or dropping/corrupting chunk `3` of `6` MUST fail closed without emitting a signature.
 
 ## Implementations
 
-This draft makes no deployment claim. Reference capability, protocol parameter (`profile.json`), and domain vector generators (`gen_vectors.py`, `vectors.json`) are identified by local paths in `neo-os-aa/protocol/`.
+Firmware KAT vector verified against `Neo.Cryptography.PostQuantum.FalconPadded1024.Verify` ([PR #4929](https://github.com/neo-project/neo/pull/4929), [PR #5015](https://github.com/neo-project/neo/pull/5015)); `getSigningDigest` layout matches [neo-project/neo#5000](https://github.com/neo-project/neo/pull/5000).
