@@ -121,7 +121,7 @@ Any provided non-empty signature that fails verification jumps immediately to `P
 | `InvocationScript` size | `2,048` B | At most `1` `falcon-padded-1024` signature (`1,283` B push) per witness |
 | Verification gas cap | `1.5 GAS` | At most `2` `verifyWithSQIsignI` calls (`~0.629 GAS` each) per transaction |
 
-A hybrid **`2-of-3` `[falcon-padded-1024, uov-is-pkc, sqisign-i]`** threshold controller fits all three limits simultaneously (`68,735`-byte controller, worst-case `1,489`-byte invocation for Falcon + SQIsign + empty UOV slot, well under `1.5 GAS`).
+A hybrid **`2-of-3` `[falcon-padded-1024, uov-is-pkc, sqisign-i]`** threshold controller fits all three limits. The controller is `68,735` bytes. With minimal pushes, the largest two-signature invocation is `1,489` bytes. Supplying all three signatures takes `1,585` bytes.
 
 #### 2.4 Drop-In Standard Scripts and Layer-2 Contract Controllers
 
@@ -192,7 +192,8 @@ Constructed using Section 2.3 with `[falcon-padded-1024, uov-is-pkc, sqisign-i]`
 - `accountId` (display): `0xb59325cca98f422799f67cb462bd27e67c6633be`
 - Proxy script hash (wire): `9fab0ef9a54b0fe521aa9ba34f8747fd7c1a1447`
 - Receiving address: `NaUDYcKK4E8o13zLc2s1RFR7BGTuTNcv47`
-- Worst-case `InvocationScript` (Falcon + SQIsign + empty UOV slot + `PUSH3; PACK`): `1,489` bytes (`<= 2,048` B); serialized witness: `1,553` bytes.
+- Largest `InvocationScript` with exactly two signatures (Falcon, an empty UOV slot, SQIsign, and `PUSH3; PACK`) uses `1,283 + 2 + 202 + 2 = 1,489` bytes. The serialized witness is `1,553` bytes.
+- With all three signatures, the UOV push replaces the empty slot. The invocation uses `1,283 + 98 + 202 + 2 = 1,585` bytes. The serialized witness is `1,649` bytes.
 
 ### TC-3: Lifecycle and Error Code Matrix
 
