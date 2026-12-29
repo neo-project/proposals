@@ -89,7 +89,7 @@ Wallets and explorers MUST inspect the live controller script from `getVerificat
 |---|---|
 | `all_keys_pq` | Recognized single-key PQ controller (`verifyWithFalconPadded1024`, `verifyWithUovIsPkc`, `verifyWithSQIsignI`), OR recognized M-of-N threshold where **all** `N` members use those PQ verifiers |
 | `hybrid_co_auth` | Recognized M-of-N threshold containing both PQ and classical members where neither group alone reaches `M` (`N_classic < M` and `N_pq < M`) |
-| `pq_required` | Recognized M-of-N threshold where `N_classic < M` (at least one PQ signature is always required) |
+| `pq_required` | Recognized mixed M-of-N threshold where `0 < N_classic < M` and `N_pq >= M` (PQ members can reach the threshold on their own) |
 | `classic_only` | Recognized controller where `N_classic >= M` or single-key ECDSA/Ed25519 |
 | `custom_unverified` | Unrecognized bytecode or external Layer-2 policy contract whose security depends on external code/storage |
 
@@ -127,7 +127,7 @@ Verifiers MUST:
 Before production rollout, wallet, SDK, indexer, and node teams SHOULD jointly run three drills:
 
 1. **Rotation invalidation:** Rotate a controller via `updateVerificationScript`, then verify that both a transaction signed by the old key and a dApp login bound to the prior `controllerScriptHash` are rejected immediately.
-2. **Large PQ & hybrid threshold flow:** Execute opening, payment, and fee-sponsored transactions for single-key `uov-is-pkc` (`66,679` B controller), `falcon-padded-1024` (`1,283` B push), and hybrid `2-of-3` `[falcon-padded-1024, uov-is-pkc, sqisign-i]` (`68,735` B controller, `<= 1,489` B invocation) under live `HF_Iara` limits.
+2. **Large PQ & hybrid threshold flow:** Execute opening, payment, and fee-sponsored transactions for single-key `uov-is-pkc` (`66,679` B controller), `falcon-padded-1024` (`1,283` B push), and hybrid `2-of-3` `[falcon-padded-1024, uov-is-pkc, sqisign-i]` (`68,735` B controller) under live `HF_Iara` limits. With minimal pushes, check both the largest two-signature invocation (`1,489` B) and the three-signature invocation (`1,585` B).
 3. **Spare-device recovery:** Restore a rotated `SmartAccount` on a clean device using backup/indexer `accountId`, live `getVerificationScript(accountId)`, and the current signer's keystore, then complete a spend.
 
 ## Rationale
@@ -165,6 +165,7 @@ Inputs matching TC-1 of SmartAccount Verification Script:
 | Single-key `secp256r1` | — | `1` | `classic_only` | No |
 | Hybrid `2-of-3` `[falcon-padded-1024, uov-is-pkc, sqisign-i]` | `2/3` | `0` | `all_keys_pq` | Yes |
 | Mixed `2-of-3` `[secp256r1, falcon-padded-1024, sqisign-i]` | `2/3` | `1` | `pq_required` | Yes |
+| Mixed `3-of-3` `[secp256r1, falcon-padded-1024, sqisign-i]` | `3/3` | `1` | `hybrid_co_auth` | Yes |
 | Mixed `2-of-3` `[secp256r1, secp256k1, falcon-padded-1024]` | `2/3` | `2` | `classic_only` | No (bypass warning) |
 | External contract controller | — | — | `custom_unverified` | No |
 
