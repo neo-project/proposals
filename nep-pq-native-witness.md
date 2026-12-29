@@ -85,14 +85,15 @@ Implementations MUST reject unknown strings, uppercase variants, and numeric leg
 
 ### 4. `HF_Iara` Protocol Resource Limits
 
-`HF_Iara` raises the following limits uniformly across transactions, block headers, and extensible payloads. There is no SmartAccount-specific witness ceiling exception.
+`HF_Iara` raises the witness script limits for transactions, block headers, and extensible payloads. There is no SmartAccount-specific witness ceiling exception.
 
 | Parameter | Pre-Iara Legacy | `HF_Iara` |
 |---|---:|---:|
 | `Witness.MaxInvocationScript` | `1,024` B | `2,048` B |
 | `Witness.MaxVerificationScript` | `1,024` B | `2,048` B |
 | `ApplicationEngine` storage value ceiling | `65,535` B | `98,304` B (`96 KiB`) |
-| `Transaction.MaxTransactionSize` (and `Transaction.Script`) | `65,535` B | `102,400` B (`100 KiB`) |
+| `Transaction.MaxTransactionSize` (entire serialized transaction) | `102,400` B | `102,400` B |
+| `Transaction.Script` | `65,535` B | Limited by the remaining space in the transaction |
 | `Helper.MaxVerificationGas` (shared across all witnesses) | `150,000,000` datoshi (`1.5 GAS`) | `150,000,000` datoshi (`1.5 GAS`) |
 
 Integration patterns:
@@ -122,11 +123,11 @@ The `4,096`-byte message cap applies only to `CryptoLib`, not to the off-chain `
 
 ## Rationale
 
-Exposing verification directly through `CryptoLib` keeps Neo N3's consensus surface small, reuses existing witness verification paths (`CheckWitness`, `Helper.VerifyWitness`, and `SmartAccount`), and lets accounts adopt single-key, multisig, or hybrid post-quantum policies in NeoVM bytecode. Raising witness limits uniformly to `2,048` bytes while lifting storage values to `96 KiB` and transactions to `100 KiB` avoids SmartAccount-specific consensus exceptions while keeping `uov-is-pkc` usable on-chain.
+Exposing verification directly through `CryptoLib` keeps Neo N3's consensus surface small, reuses existing witness verification paths (`CheckWitness`, `Helper.VerifyWitness`, and `SmartAccount`), and lets accounts adopt single-key, multisig, or hybrid post-quantum policies in NeoVM bytecode. Raising the witness script limits to `2,048` bytes and the storage value limit to `96 KiB` while lifting the separate `Transaction.Script` limit lets a `uov-is-pkc` public key fit within the existing `100 KiB` transaction limit.
 
 ## Backwards Compatibility
 
-Pre-`HF_Iara` blocks retain `1,024`-byte witness limits, `65,535`-byte storage and transaction limits, and unchanged `CryptoLib` method offsets. Existing `secp256r1`, `secp256k1`, and `ed25519` verification methods, `CheckSig`, `CheckMultisig`, and validator consensus signatures are unaffected.
+Pre-`HF_Iara` blocks retain `1,024`-byte witness script limits, `65,535`-byte limits on storage values and `Transaction.Script`, and unchanged `CryptoLib` method offsets. Existing `secp256r1`, `secp256k1`, and `ed25519` verification methods, `CheckSig`, `CheckMultisig`, and validator consensus signatures are unaffected.
 
 ## Test Cases
 
@@ -172,5 +173,5 @@ All four rows satisfy `Witness.MaxInvocationScript = 2,048` B, `MaxStorageValueS
 Implemented and merged in `neo-project/neo`:
 
 - [PR #4929](https://github.com/neo-project/neo/pull/4929): Managed `Neo.Cryptography.PostQuantum` verifiers and `HF_Iara` `CryptoLib` methods (`verifyWithFalconPadded1024`, `verifyWithUovIsPkc`, `verifyWithSQIsignI`).
-- [PR #4950](https://github.com/neo-project/neo/pull/4950): `HF_Iara` witness (`2,048` B), storage value (`98,304` B), and transaction (`102,400` B) limits.
+- [PR #4950](https://github.com/neo-project/neo/pull/4950): `HF_Iara` witness script (`2,048` B) and storage value (`98,304` B) limits and removal of the separate `65,535`-byte cap on `Transaction.Script`.
 - [PR #5015](https://github.com/neo-project/neo/pull/5015): Off-chain managed signing API (`FalconPadded1024`, `UovIsPkc`, `SqiSignI`).
