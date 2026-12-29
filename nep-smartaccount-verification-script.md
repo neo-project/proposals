@@ -120,16 +120,16 @@ Here `11 C0 1F` encodes `PUSH1; PACK; PUSH15` (`CallFlags.All = 0x0F`). Trailing
 
 Because `initialVerificationScript` travels in `Transaction.Script` (within `Transaction.MaxTransactionSize = 102,400` bytes) and is stored in a single native storage entry (within `98,304` bytes), large post-quantum controller scripts such as a 66,576-byte UOV-Is-pkc public key open cleanly while every witness remains within the `2,048`-byte ceiling.
 
-During `TriggerType.Verification`, when `accountId` has not yet been initialized (no stored script or proxy-index entry exists and no contract is deployed at `receivingAddress`), `SmartAccount.verify` extracts `initialVerificationScript` from the canonical `Transaction.Script` prefix without executing `Transaction.Script`, verifies `Hash160(initialVerificationScript) == accountId`, and runs `initialVerificationScript` in the current verification engine via read-only dynamic script loading.
+During `TriggerType.Verification`, when `accountId` has not yet been initialized (no stored script exists and no contract is deployed at `receivingAddress`), `SmartAccount.verify` extracts `initialVerificationScript` from the canonical `Transaction.Script` prefix without executing `Transaction.Script`, verifies `Hash160(initialVerificationScript) == accountId`, and runs `initialVerificationScript` in the current verification engine via read-only dynamic script loading.
 
 During `TriggerType.Application`, `createAccount(verificationScript)` MUST enforce:
 
 1. `Trigger == TriggerType.Application`, `ScriptContainer` is a `Transaction` without an `OracleResponse` attribute, and `CallingScriptHash == EntryScriptHash` (called from the transaction entry frame).
 2. `verificationScript` is a valid controller script and equals the bytes extracted from the canonical `Transaction.Script` prefix.
-3. Neither `accountId` nor `receivingAddress` has been initialized, and no contract is deployed at `receivingAddress`.
+3. `accountId` has not been initialized, and no contract is deployed at `receivingAddress`.
 4. Standard `CheckWitness(receivingAddress)` returns `true`.
 
-On success, `createAccount` stores `verificationScript`, records the `receivingAddress -> accountId` proxy index, and emits `AccountCreated(accountId, receivingAddress)`.
+On success, `createAccount` stores `verificationScript` and emits `AccountCreated(accountId, receivingAddress)`.
 
 ### 6. Verification, controller execution, and authorization semantics
 
