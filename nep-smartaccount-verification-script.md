@@ -33,7 +33,7 @@ The native contract `SmartAccount` is registered with:
 - Wire-order hash (`core20`): `8480150c393799ced53e53c5fa7e7d22f0c38d39`
 - Activation hardfork: `HF_Iara` (`Activations = [Hardfork.HF_Iara]`)
 
-`SmartAccount` is deployed during `OnPersist` at the `HF_Iara` activation height. Transactions may invoke `SmartAccount` once it exists in committed state (starting at `H_Iara + 1` when deployed at `H_Iara > 0`, or at genesis if `HF_Iara` is configured at height 0).
+`SmartAccount` is deployed during `OnPersist` at the `HF_Iara` activation height. If `H_Iara > 0`, application scripts in block `H_Iara` can call `SmartAccount` after `OnPersist`. Proxy witnesses for that block are verified against the committed state of block `H_Iara - 1`, so they cannot use `SmartAccount` until block `H_Iara + 1`. If `H_Iara = 0`, the contract is available in the genesis state.
 
 `SmartAccount` uses the standard `HF_Iara` protocol limits with no SmartAccount-specific witness ceiling exception:
 
