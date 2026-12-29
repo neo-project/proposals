@@ -10,15 +10,15 @@ Created: 2026-12-12
 
 ## Abstract
 
-This proposal defines the two-script verification model and native `SmartAccount` protocol for Neo N3. Every SmartAccount derives a permanent 20-byte `accountId = Hash160(initialVerificationScript)` from its initial controller verification script, maps `accountId` to a fixed 60-byte proxy `VerificationScript` and permanent receiving address, and stores a replaceable controller verification script on-chain. Transaction witnesses supply one minimal proof push against the 60-byte proxy script, which delegates to the native `SmartAccount` contract activated at `HF_Iara`.
+This proposal defines the two-script verification model and native `SmartAccount` protocol for Neo N3. Every SmartAccount derives a permanent 20-byte `accountId = Hash160(initialVerificationScript)` from its initial controller verification script, maps `accountId` to a fixed 62-byte proxy `VerificationScript` and permanent receiving address, and stores a replaceable controller verification script on-chain. Transaction witnesses supply canonical `PUSHDATA` argument pushes against the 62-byte proxy script, which packs them via `DEPTH; PACK` and delegates to the native `SmartAccount` contract activated at `HF_Iara`.
 
 ## Motivation
 
-A wallet must be able to derive a receiving address offline, and an indexer must be able to recognize a SmartAccount proxy without guessing from a method name. A user who rotates keys or changes signing policies (single-key ECDSA, post-quantum schemes such as Falcon-padded-1024, UOV-Is-pkc, or SQIsign-I, multisig/threshold, or custom NeoVM logic) needs the same receiving address after the change. Separating the fixed 60-byte proxy script in the witness from the replaceable controller verification script in native storage keeps address derivation deterministic while allowing large post-quantum public keys (such as 66,576-byte UOV-Is-pkc keys) to live on-chain within standard `HF_Iara` limits without a separate key registry or SmartAccount-specific witness size exception.
+A wallet must be able to derive a receiving address offline, and an indexer must be able to recognize a SmartAccount proxy without guessing from a method name. A user who rotates keys or changes signing policies (single-key ECDSA, post-quantum schemes such as Falcon-padded-1024, UOV-Is-pkc, or SQIsign-I, multisig/threshold, or custom NeoVM logic) needs the same receiving address after the change. Separating the fixed 62-byte proxy script in the witness from the replaceable controller verification script in native storage keeps address derivation deterministic while allowing large post-quantum public keys (such as 66,576-byte UOV-Is-pkc keys) to live on-chain within standard `HF_Iara` limits without a separate key registry or SmartAccount-specific witness size exception.
 
 ### One proxy script for classical, post-quantum, and programmable accounts (informative)
 
-A wallet can use one uniform creation flow for ECDSA, Falcon-padded-1024, UOV-Is-pkc, SQIsign-I, threshold, and custom NeoVM accounts. The same 60-byte proxy script and receiving address persist from initial funding and account opening through any number of controller rotations.
+A wallet can use one uniform creation flow for ECDSA, Falcon-padded-1024, UOV-Is-pkc, SQIsign-I, threshold, and custom NeoVM accounts. The same 62-byte proxy script and receiving address persist from initial funding and account opening through any number of controller rotations.
 
 ## Specification
 
@@ -42,6 +42,7 @@ The native contract `SmartAccount` is registered with:
 - `Transaction.MaxTransactionSize = 102,400` bytes (`100 KiB`, also bounding `Transaction.Script`)
 - Controller verification script / storage value ceiling: `98,304` bytes (`96 KiB`, `MaxStorageValueSizeFromIara`)
 - Controller verification nesting limit: `MaxControllerVerifyDepth = 1`
+- Proxy witness argument count ceiling: `MaxProxyArgs = 255`
 - Verification gas cap: standard `Helper.MaxVerificationGas` (`1.5 GAS`)
 
 ### 2. Two-script identity model
@@ -49,7 +50,7 @@ The native contract `SmartAccount` is registered with:
 A SmartAccount uses two verification scripts:
 
 1. **Controller verification script**: NeoVM bytecode implementing the account's authorization policy. A valid controller script MUST be non-empty, at most `98,304` bytes, and pass strict NeoVM bytecode verification.
-2. **Proxy verification script**: The fixed 60-byte script carried in transaction witnesses.
+2. **Proxy verification script**: The fixed 62-byte script carried in transaction witnesses.
 
 Account identity is derived once from the exact bytes of `initialVerificationScript` (excluding any serialized length prefix):
 
@@ -66,37 +67,45 @@ Replacing the controller verification script via `updateVerificationScript` NEVE
 
 ### 3. Proxy `VerificationScript`
 
-Concatenate the following 60 bytes without an outer length prefix. The symbol `||` denotes byte concatenation.
+Concatenate the following 62 bytes without an outer length prefix. The symbol `||` denotes byte concatenation.
 
 ```text
-0C 14 || accountId(20 B) || 12 C0 15 || 0C 06 || UTF8("verify") || 0C 14 || core20(20 B) || 41 62 7D 5B 52
+43 C0 || 0C 14 || accountId(20 B) || 12 C0 15 || 0C 06 || UTF8("verify") || 0C 14 || core20(20 B) || 41 62 7D 5B 52
 ```
 
 | Offset | Bytes | Instruction | Effect |
 |---:|---:|---|---|
-| 0 | 22 | `PUSHDATA1 14` and `accountId` | Push the 20-byte account identifier. |
-| 22 | 1 | `PUSH2` | Specify two arguments. |
-| 23 | 1 | `PACK` | Construct `[accountId, proof]`. |
-| 24 | 1 | `PUSH5` | Select `CallFlags.ReadOnly`. |
-| 25 | 8 | `PUSHDATA1 06` and `verify` | Push the six ASCII method bytes. |
-| 33 | 22 | `PUSHDATA1 14` and `core20` | Push the `SmartAccount` native hash. |
-| 55 | 5 | `SYSCALL 62 7D 5B 52` | Invoke `System.Contract.Call`. |
+| 0 | 1 | `DEPTH` | Push the current evaluation stack depth (`k`). |
+| 1 | 1 | `PACK` | Pop `k` stack items (top-first) into `args`. |
+| 2 | 22 | `PUSHDATA1 14` and `accountId` | Push the 20-byte account identifier. |
+| 24 | 1 | `PUSH2` | Specify two arguments. |
+| 25 | 1 | `PACK` | Construct `[accountId, args]`. |
+| 26 | 1 | `PUSH5` | Select `CallFlags.ReadOnly`. |
+| 27 | 8 | `PUSHDATA1 06` and `verify` | Push the six ASCII method bytes. |
+| 35 | 22 | `PUSHDATA1 14` and `core20` | Push the `SmartAccount` native hash. |
+| 57 | 5 | `SYSCALL 62 7D 5B 52` | Invoke `System.Contract.Call`. |
 
-A recognizer MUST match the exact 60-byte length, all fixed bytes, and a non-zero `accountId` at offsets 2 through 21 inclusive. Use `receivingAddress = Hash160(VerificationScript)` as `tx.Signers[k].Account`. Neither the proof nor network magic is an input to `receivingAddress`.
+A recognizer MUST match the exact 62-byte length, all fixed bytes, and a non-zero `accountId` at offsets 4 through 23 inclusive. Use `receivingAddress = Hash160(VerificationScript)` as `tx.Signers[k].Account`. Neither the arguments nor network magic is an input to `receivingAddress`.
 
-A serialized witness has two `VarBytes` fields: the invocation script with its length prefix, followed by the one-byte verification length `0x3C` and the 60 proxy script bytes. Neither length prefix enters `receivingAddress`.
+A serialized witness has two `VarBytes` fields: the invocation script with its length prefix, followed by the one-byte verification length `0x3E` and the 62 proxy script bytes. Neither length prefix enters `receivingAddress`.
 
-### 4. `InvocationScript` and proof encoding
+### 4. `InvocationScript` and argument encoding
 
-The proxy witness `InvocationScript` MUST fit within `Witness.MaxInvocationScript` (`2,048` bytes at `HF_Iara`) and MUST consist solely of one minimal canonical `PUSHDATA` push of a non-empty `proof` byte array:
+The proxy witness `InvocationScript` MUST fit within `Witness.MaxInvocationScript` (`2,048` bytes at `HF_Iara`) and MUST consist solely of `1` to `255` (`MaxProxyArgs`) minimal canonical `PUSHDATA` pushes:
 
-- `0C U8(L)` (`PUSHDATA1`) for `1 <= L <= 255`
-- `0D LE16(L)` (`PUSHDATA2`) for `256 <= L <= 65,535` (at most `2,045` proof bytes in a transaction witness at `HF_Iara`)
+- `0C U8(L)` (`PUSHDATA1`) for `0 <= L <= 255` (empty `0C 00` is allowed as an omitted slot marker in multi-argument controllers)
+- `0D LE16(L)` (`PUSHDATA2`) for `256 <= L <= 65,535` (at most `2,045` payload bytes in a transaction witness at `HF_Iara`)
 - `0E LE32(L)` (`PUSHDATA4`) for `L >= 65,536` (canonical data push encoding; used for large `Transaction.Script` pushes such as `createAccount`, while witness invocations remain bounded by `Witness.MaxInvocationScript`)
 
-Non-minimal push encodings (such as `PUSHDATA2` for `L <= 255`), empty proofs, additional stack items, or leading/trailing instructions MUST be rejected.
+Empty invocation scripts (`0` pushes), more than `255` pushes, non-minimal push encodings (such as `PUSHDATA2` for `L <= 255`), non-`PUSHDATA` instructions (such as `PUSH0`–`PUSH16`), or leading/trailing opcodes MUST be rejected.
 
-Execution of `InvocationScript` pushes `proof` onto the stack before the proxy script pushes `accountId` and invokes `SmartAccount.verify(accountId, proof)`.
+Because the proxy's `DEPTH; PACK` pops items from the top of the evaluation stack first, bytecode push order and `args` array order are reversed:
+
+- If `InvocationScript` executes `PUSH(p_0); PUSH(p_1); ...; PUSH(p_{k-1})`, then `args[0] = p_{k-1}` (top of stack) and `args[k - 1] = p_0` (bottom of stack).
+- To pass controller arguments `[a_0, a_1, ..., a_{k-1}]` (matching `LDARG0 = a_0`, `LDARG1 = a_1`, ... under `INITSLOT`, and matching `ContractParametersContext.GetWitnesses()`), encode `a_{k-1}` first and `a_0` last in `InvocationScript`.
+- Before invoking the controller, `SmartAccount.verify` pushes `args[k - 1]` down to `args[0]` onto the controller evaluation stack so the controller observes the exact original stack layout produced by `InvocationScript`.
+
+Execution of `InvocationScript` pushes each argument onto the stack before the proxy executes `DEPTH; PACK`, pushes `accountId`, and invokes `SmartAccount.verify(accountId, args)`.
 
 ### 5. Canonical opening transaction (`createAccount`)
 
@@ -112,8 +121,8 @@ Transaction.Script
     [|| optional trailing instructions]
 
 SmartAccount witness
-    InvocationScript      One minimal PUSHDATA push of the non-empty proof
-    VerificationScript    The fixed 60-byte proxy script for accountId
+    InvocationScript      1 to 255 minimal PUSHDATA pushes (top-first args order)
+    VerificationScript    The fixed 62-byte proxy script for accountId
 ```
 
 Here `11 C0 1F` encodes `PUSH1; PACK; PUSH15` (`CallFlags.All = 0x0F`). Trailing instructions after the canonical 45-byte call tail are permitted, enabling atomic open-and-pay transactions.
@@ -135,18 +144,18 @@ On success, `createAccount` stores `verificationScript` and emits `AccountCreate
 
 `Helper.VerifyWitness` and `ApplicationEngine.CheckWitness` remain generic and unchanged, preserving Neo's standard witness scopes, witness rules, and `OracleResponse` callback semantics. Both `createAccount` and `updateVerificationScript` authorize via standard `CheckWitness(receivingAddress)`.
 
-When invoked during `TriggerType.Verification`, `SmartAccount.verify(accountId, proof)` MUST enforce:
+When invoked during `TriggerType.Verification`, `SmartAccount.verify(accountId, args)` MUST enforce:
 
-1. `Trigger == TriggerType.Verification`, `ScriptContainer` is a `Transaction`, `accountId` is non-zero, `proof` is non-empty, and controller nesting depth is less than `MaxControllerVerifyDepth` (`1`).
+1. `Trigger == TriggerType.Verification`, `ScriptContainer` is a `Transaction`, `accountId` is non-zero, `args` is a non-null `Array` with `1 <= args.Count <= 255`, and controller nesting depth is less than `MaxControllerVerifyDepth` (`1`).
 2. Direct invocation from the proxy verification script: `CallingScriptHash == receivingAddress` and `EntryScriptHash == receivingAddress`.
-3. The transaction signer/witness entry for `receivingAddress` carries the exact 60-byte proxy `VerificationScript` for `accountId` and an `InvocationScript` consisting solely of one minimal `PUSHDATA` push whose bytes equal `proof`.
+3. The transaction signer/witness entry for `receivingAddress` carries the exact 62-byte proxy `VerificationScript` for `accountId` and an `InvocationScript` consisting solely of `1` to `255` minimal `PUSHDATA` pushes whose reversed (top-first) byte arrays equal `args`.
 4. The active controller script is resolved as the stored script for an initialized account, or the canonical `createAccount` prefix script for an uninitialized account.
 
 `SmartAccount` executes the controller verification script in the same verification `ApplicationEngine` via read-only dynamic script loading (`LoadScriptFromNativeContractAsync`, `CallFlags.ReadOnly`, `rvcount = 1`), sharing the verification GAS budget, VM execution limits, read-only snapshot, and invocation stack:
 
 - Before parsing or loading the controller script, `SmartAccount` charges `LoadScriptPricePerByte * script.Length * execFeeFactor` against the verification GAS budget (matching `System.Runtime.LoadScript`'s per-byte load price), so insufficient GAS faults verification before parsing.
 - Uninitialized opening scripts are parsed in strict mode (`new Script(script, true)`); if bytecode parsing fails, verification returns `false`. Stored controller scripts were already strictly validated when saved by `createAccount` or `updateVerificationScript`, so they are loaded with `strictMode: false` (matching `NefFile` loading for deployed contracts).
-- The controller frame is loaded with `CallFlags.ReadOnly` (intersected with the caller's flags) and `rvcount = 1`, with `proof` pushed as the sole entry item on the controller script's evaluation stack.
+- The controller frame is loaded with `CallFlags.ReadOnly` (intersected with the caller's flags) and `rvcount = 1`, with `args[k - 1]` down to `args[0]` pushed as `ByteString` items onto the controller script's evaluation stack (so `args[0]` is on top and maps to `LDARG0`).
 - Inside the controller frame, runtime script-hash queries observe:
   - `EntryScriptHash`: `receivingAddress` (the proxy script hash)
   - `CallingScriptHash`: `SmartAccount.Hash`
@@ -185,7 +194,7 @@ Methods:
 | `getVerificationScript` | `accountId: Hash160` | `ByteArray?` | `ReadStates` |
 | `getAccountAddress` | `accountId: Hash160` | `Hash160` | `None` |
 | `getSigningDigest` | *(none)* | `ByteArray` | `ReadStates` |
-| `verify` | `accountId: Hash160, proof: ByteArray` | `Boolean` | `ReadOnly` |
+| `verify` | `accountId: Hash160, args: Array` | `Boolean` | `ReadOnly` |
 
 Events:
 
@@ -196,7 +205,7 @@ Events:
 
 ### Address continuity example (informative)
 
-Let `I = Hash160(controllerV1)` be the account ID of a SmartAccount initially controlled by Falcon-padded-1024 key `K1`. The wallet stores `I` and derives `receivingAddress` from the 60-byte proxy script offline before funding. The user opens the account with `createAccount(controllerV1)` and later rotates to `controllerV2` for key `K2` via `updateVerificationScript(I, controllerV2)` (signing with `K1`). After rotation, `I`, the 60-byte proxy script, and `receivingAddress` are unchanged, while subsequent transactions must satisfy `controllerV2`.
+Let `I = Hash160(controllerV1)` be the account ID of a SmartAccount initially controlled by Falcon-padded-1024 key `K1`. The wallet stores `I` and derives `receivingAddress` from the 62-byte proxy script offline before funding. The user opens the account with `createAccount(controllerV1)` and later rotates to `controllerV2` for key `K2` via `updateVerificationScript(I, controllerV2)` (signing with `K1`). After rotation, `I`, the 62-byte proxy script, and `receivingAddress` are unchanged, while subsequent transactions must satisfy `controllerV2`.
 
 ## Rationale
 
@@ -206,7 +215,7 @@ A constant native target and method let clients recognize SmartAccount proxy wit
 
 Existing traditional accounts retain their original scripts and witness behavior. `Helper.VerifyWitness` and `ApplicationEngine.CheckWitness` remain generic.
 
-Future implementations MUST preserve the 60-byte proxy script format, native target, method name, argument order, `CallFlags.ReadOnly`, single Boolean return, and `accountId` derivation for existing addresses. Upgrades MUST NOT rederive `accountId` from a replacement controller script.
+Future implementations MUST preserve the 62-byte proxy script format, native target, method name, argument order, `CallFlags.ReadOnly`, single Boolean return, and `accountId` derivation for existing addresses. Upgrades MUST NOT rederive `accountId` from a replacement controller script.
 
 ## Security Considerations
 
@@ -232,42 +241,41 @@ a12886cde0b66c7241627d5b52
 ```
 
 - `accountId` in wire order is `cf28274d86cfdd0b9557132623b58edebbc7f396`.
-- The proxy script is `0c14cf28274d86cfdd0b9557132623b58edebbc7f39612c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52`.
-- The proxy script hash in wire order is `aa2c708c2187a847073103ab827120208a12e378`.
-- The receiving address is `NbRmJ61zHKHy8ojEUnJJzW4Z8vjWAe4osK`.
+- The proxy script is `43c00c14cf28274d86cfdd0b9557132623b58edebbc7f39612c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52`.
+- The proxy script hash in wire order is `1818b74befc3e82db4866c9e6f30293b7d108139`.
+- The receiving address is `NN7P1f7DXNGLMaNJ4yYAJGwoa4PkYhaC1w`.
 
 ### TC-2. Direct 2-of-3 controller
 
-The initial controller script is 474 bytes long.
+The initial controller script is 367 bytes long. It expects three separate signature pushes (`args[0..2]`, using empty `0C 00` for omitted signers).
 
 ```text
-57040178ca12b525d10100007810128c0c01008bdb21706810b625be0100006813a9109825b40100
-0010c0150c106765745369676e696e674469676573740c148480150c393799ced53e53c5fa7e7d22
-f0c38d3941627d5b52711272107368119127780000006a00409e78cab7256b0100000017786a0040
-8c0c2103b209fd4f53a7170ea4444e0cb0a6bb6a53c2bd016926989cf85f9b0fba17a70c6914c015
-0c0f7665726966795769746845434473610c141bf575ab1189688413610a35a12886cde0b66c7241
-627d5b52270c0100006a00409e726b9c7368129127780000006a00409e78cab725f0000000001778
-6a00408c0c2102df48f60e8f3e01c48ff40b9b7f1310d7a8b2a193188befe1c2e3df740e89509369
-14c0150c0f7665726966795769746845434473610c141bf575ab1189688413610a35a12886cde0b6
-6c7241627d5b5227910000006a00409e726b9c7368149127780000006a00409e78cab72575000000
-0017786a00408c0c2103b8d9d5771d8f513aa0869b9cc8d50986403b78c6da36890638c3d46a5adc
-e04a6914c0150c0f7665726966795769746845434473610c141bf575ab1189688413610a35a12886
-cde0b66c7241627d5b5227160000006a00409e726b9c736b12976a78ca97ab400940
+4313973957020310c0150c106765745369676e696e674469676573740c148480150c393799ced53e
+53c5fa7e7d22f0c38d3941627d5b5270107178ca27630000000017780c2103b209fd4f53a7170ea4
+444e0cb0a6bb6a53c2bd016926989cf85f9b0fba17a70c6814c0150c0f7665726966795769746845
+434473610c141bf575ab1189688413610a35a12886cde0b66c7241627d5b5227d6000000699c7179
+ca27630000000017790c2102df48f60e8f3e01c48ff40b9b7f1310d7a8b2a193188befe1c2e3df74
+0e8950936814c0150c0f7665726966795769746845434473610c141bf575ab1189688413610a35a1
+2886cde0b66c7241627d5b522771000000699c717aca276300000000177a0c2103b8d9d5771d8f51
+3aa0869b9cc8d50986403b78c6da36890638c3d46a5adce04a6814c0150c0f766572696679576974
+6845434473610c141bf575ab1189688413610a35a12886cde0b66c7241627d5b52270c000000699c
+716912b8400940
 ```
 
-- `accountId` in wire order is `4e5e240cacc59693013f241c0b570a547d6a69d2`.
-- The proxy script is `0c144e5e240cacc59693013f241c0b570a547d6a69d212c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52`.
-- The proxy script hash in wire order is `e4e2f9f6c4a5c873bff11412730e62338be31168`.
-- The receiving address is `NgnDA6GBrq8EeJ7K4EqV5vPZMtomANA7fN`.
+- `accountId` in wire order is `f8b68c30b57ce70e0d80cfc0e0e8ba76978be8e0`.
+- The proxy script is `43c00c14f8b68c30b57ce70e0d80cfc0e0e8ba76978be8e012c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52`.
+- The proxy script hash in wire order is `0580335dbde72f647dbef1875a9b8f65d5dacb7f`.
+- The receiving address is `NLR49FbCuS17SiHyPKKSdfRgDWMDRSxbi3`.
 
 ### TC-3. Encoding and lengths
 
-- A 65-byte proof uses a two-byte `PUSHDATA1` header (`0C 41`), a 67-byte `InvocationScript`, and a 129-byte serialized witness.
-- A 96-byte UOV-Is-pkc signature proof uses a two-byte `PUSHDATA1` header (`0C 60`), a 98-byte `InvocationScript`, and a 160-byte serialized witness.
-- A 1,280-byte Falcon-padded-1024 signature proof uses a three-byte `PUSHDATA2` header (`0D 00 05`), a 1,283-byte `InvocationScript`, and a 1,347-byte serialized witness.
-- For reference on `PUSHDATA2` sizing above the `HF_Iara` witness ceiling, a 3,310-byte payload encodes with a three-byte `PUSHDATA2` header to 3,313 invocation bytes (3,377 serialized witness bytes), which exceeds `Witness.MaxInvocationScript` (`2,048` bytes) and is rejected as a transaction witness at `HF_Iara`.
-- A zero `accountId`, an extra script byte, or a different method does not match the proxy template. A non-minimal push or a second invocation instruction is invalid.
+- A 65-byte argument uses a two-byte `PUSHDATA1` header (`0C 41`), a 67-byte `InvocationScript`, and a 131-byte serialized witness.
+- A 96-byte UOV-Is-pkc signature argument uses a two-byte `PUSHDATA1` header (`0C 60`), a 98-byte `InvocationScript`, and a 162-byte serialized witness.
+- A 1,280-byte Falcon-padded-1024 signature argument uses a three-byte `PUSHDATA2` header (`0D 00 05`), a 1,283-byte `InvocationScript`, and a 1,349-byte serialized witness.
+- Two separate 64-byte signature pushes encode to a 132-byte `InvocationScript` and a 196-byte serialized witness.
+- For reference on `PUSHDATA2` sizing above the `HF_Iara` witness ceiling, a 3,310-byte payload encodes with a three-byte `PUSHDATA2` header to 3,313 invocation bytes (3,379 serialized witness bytes), which exceeds `Witness.MaxInvocationScript` (`2,048` bytes) and is rejected as a transaction witness at `HF_Iara`.
+- A zero `accountId`, an extra script byte, a mutated `DEPTH`/`PACK` prefix, or a different method does not match the proxy template. An empty invocation script, more than `255` pushes, a non-minimal push, or a non-`PUSHDATA` instruction is invalid.
 
 ## Implementations
 
-The reference C# implementation is in `neo-project/neo` (`src/Neo/SmartContract/Native/SmartAccount.cs`), providing `SmartAccount.CreateProxyScript`, `IsProxyVerificationScript`, `GetAccountAddress`, `TryReadCreateAccountPrefix`, and `ComputeSigningDigest`.
+The reference C# implementation is in `neo-project/neo` (`src/Neo/SmartContract/Native/SmartAccount.cs`), providing `SmartAccount.CreateProxyScript`, `IsProxyVerificationScript`, `GetAccountAddress`, `TryReadDataPushes`, `TryReadCreateAccountPrefix`, and `ComputeSigningDigest`.
