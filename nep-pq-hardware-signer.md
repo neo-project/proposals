@@ -16,7 +16,7 @@ This proposal defines how a Neo N3 host wallet discovers which post-quantum sign
 
 Post-quantum keys and signatures change hardware-wallet constraints across SRAM budgets, transport links, clear-signing screens, and bootloader trust anchors:
 
-1. **Asymmetric payload sizes:** A `uov-is-pkc` signature is only `96` bytes, while its compressed public key is `66,576` bytes (`66,729` B `createAccount` script). A `falcon-padded-1024` signature is `1,280` bytes (`1,283` B push) and its public key is `1,793` bytes (`1,950` B `createAccount` script).
+1. **Asymmetric payload sizes:** A `uov-is-pkc` signature is only `96` bytes, while its compressed public key is `66,576` bytes (`66,701` B `createAccount` script). A `falcon-padded-1024` signature is `1,280` bytes (`1,283` B push) and its public key is `1,793` bytes (`1,922` B `createAccount` script).
 2. **Heterogeneous device capabilities:** Legacy devices support only classical ECDSA; mid-tier devices may support `falcon-padded-1024` and `sqisign-i` within `2,048`-byte witnesses while declining `66,576`-byte `uov-is-pkc` keys.
 3. **High-stakes controller rotation:** Blind digest signing exposes users to silent `SmartAccount.updateVerificationScript` hijacks or malicious `createAccount` trailing transfers. Devices must reconstruct signing preimages internally and display parsed fields.
 4. **Quantum-safe firmware updates:** Protecting funds with post-quantum keys while accepting ECDSA-only firmware updates leaves a bootloader downgrade gap.
@@ -56,17 +56,11 @@ Host wallets MUST enforce all five checks before dispatching signing requests:
 
 ### 2. Trusted-Display Clear-Signing Contract
 
-#### 2.1 No Blind Signing of Consensus Digests
+#### 2.1 Transaction Signing Message
 
-Hardware signers MUST NOT sign caller-supplied raw 32-byte digests for transaction authorization. Hosts stream structured transaction inputs; devices reconstruct the signed message internally, display verified fields on a non-bypassable screen, and require physical confirmation before returning raw signature bytes (`64`, `96`, `200`, or `1,280` B).
+Hardware signers MUST NOT sign a caller-supplied digest or signing message directly. Hosts stream structured transaction inputs. Devices reconstruct the signed message internally, display verified fields on a non-bypassable screen, and require physical confirmation before returning raw signature bytes (`64`, `96`, `200`, or `1,280` B).
 
-Two signing message formats exist on Neo N3:
-
-- **Standard / direct witness (`tx.GetSignData`):** `36` bytes (`LE32(networkMagic) || txHash32`).
-- **`SmartAccount` controller (`SmartAccount.getSigningDigest()`):** `85`-byte preimage hashed with single SHA-256:
-  ```text
-  digest = SHA256("NeoSA/Tx" || 0x01 || LE32(networkMagic) || core20 || accountId20 || txHash32)
-  ```
+Standard witnesses and the `SmartAccount` controller templates use the same 36-byte message, `tx.GetSignData(networkMagic) = LE32(networkMagic) || txHash32`. The device computes `txHash32` from the unsigned transaction, including all signers and their scopes, and uses the hash in wire order.
 
 #### 2.2 Mandatory Displayed Fields
 
@@ -96,9 +90,9 @@ Usable payload capacities: `48` B (64 B USB HID report), `239` B (255 B ISO 7816
 | `sqisign-i` signature | `200` | `5` | `1` | `1` | `1` |
 | `falcon-padded-1024` signature | `1,280` | `27` | `6` | `6` | `6` |
 | `falcon-padded-1024` public key | `1,793` | `38` | `8` | `8` | `9` |
-| `falcon-padded-1024` `createAccount` script | `1,950` | `41` | `9` | `9` | `9` |
+| `falcon-padded-1024` `createAccount` script | `1,922` | `41` | `9` | `9` | `9` |
 | `uov-is-pkc` public key | `66,576` | `1,387` | `279` | `292` | `298` |
-| `uov-is-pkc` `createAccount` script | `66,729` | `1,391` | `280` | `293` | `298` |
+| `uov-is-pkc` `createAccount` script | `66,701` | `1,390` | `280` | `293` | `298` |
 
 Memory-constrained signers SHOULD prioritize `falcon-padded-1024` and keep `uov-is-pkc` disabled until bounded-SRAM streaming key/signing support is verified.
 
@@ -140,12 +134,12 @@ Using the deterministic `falcon-padded-1024` KAT keypair (`SHA256(pk) = 2c433a3a
 - Valid `1,280`-byte signature (`TrimEnd(0)` length `1,275` B): `SHA256(sig) = a06d523b285660a9b77fa5a3a95841d8b85094e8e4c875ccbaf8083c8108daf0`
 - Flipping any bit in the digest or signature, supplying a classical-only signature when `firmwarePqVerified == true`, or supplying an older version counter MUST halt flashing/boot fail-closed.
 
-### TC-3: Clear-Signing Preimage and Chunk Reassembly
+### TC-3: Clear Signing and Chunk Reassembly
 
-1. Streaming the structured inputs for `SmartAccount.getSigningDigest()` (`network = 860833102`, `core20 = 8480150c393799ced53e53c5fa7e7d22f0c38d39`, `accountId = cf28274d86cfdd0b9557132623b58edebbc7f396`, `txHash32 = 00..1f`) MUST reconstruct the exact `85`-byte preimage and digest `a2f8b0f2036113bdbdae264bf5634c1e8f28b5bce6ac7ead92e21e2a89de30c3`.
+1. For `networkMagic = 860833102` and a computed transaction hash of `00..1f` in wire order, both the standard witness and the `SmartAccount` template MUST use the same 36 bytes, `4e454f33000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f`.
 2. Returning a `1,280`-byte `falcon-padded-1024` signature over ISO 7816 short APDU uses exactly `6` chunks (`5 * 239 + 85 = 1,280` B).
-3. Submitting a bare 32-byte raw digest for transaction signing or dropping/corrupting chunk `3` of `6` MUST fail closed without emitting a signature.
+3. The signer MUST reject a bare 32-byte digest or 36-byte message submitted for transaction signing. The host MUST reject a response with a missing or corrupted chunk `3` of `6`.
 
 ## Implementations
 
-Firmware KAT vector verified against `Neo.Cryptography.PostQuantum.FalconPadded1024.Verify` ([PR #4929](https://github.com/neo-project/neo/pull/4929), [PR #5015](https://github.com/neo-project/neo/pull/5015)); `getSigningDigest` layout matches [neo-project/neo#5000](https://github.com/neo-project/neo/pull/5000).
+Firmware KAT vector verified against `Neo.Cryptography.PostQuantum.FalconPadded1024.Verify` ([PR #4929](https://github.com/neo-project/neo/pull/4929), [PR #5015](https://github.com/neo-project/neo/pull/5015)). The transaction message matches [neo-project/neo#5000](https://github.com/neo-project/neo/pull/5000).
