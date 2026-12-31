@@ -21,7 +21,7 @@ A key backup alone cannot identify which receiving address holds assets after a 
 
 - A traditional single-signature `secp256r1` account embeds a 33-byte key in a 40-byte verification script.
 - A direct `HF_Iara` `falcon-padded-1024` or `sqisign-i` account embeds its public key directly inside a verification script of at most `2,048` bytes.
-- A `SmartAccount` uses the fixed 60-byte proxy script (`#259`) from opening onward. Rotating to a new key or algorithm updates the on-chain controller script while leaving the receiving address unchanged.
+- A `SmartAccount` uses the fixed 60-byte proxy script (`#269`) from opening onward. Rotating to a new key or algorithm updates the on-chain controller script while leaving the receiving address unchanged.
 
 ## Specification
 
@@ -53,7 +53,7 @@ Encode `contract.script` using standard Base64 (as in N3 NEP-6). Binary fields i
 
 | Account Type | `contract.script` | `contract.parameters` | `contract.deployed` |
 |---|---|---|---|
-| `SmartAccount` proxy | Exact 60-byte proxy script (`0x3C` bytes, `#259`) | `[{"name":"proof","type":"Any"}]` (single-arg wallets may use `"ByteArray"`) | `false` |
+| `SmartAccount` proxy | Exact 60-byte proxy script (`0x3C` bytes, `#269`) | `[{"name":"proof","type":"Any"}]` (single-arg wallets may use `"ByteArray"`) | `false` |
 | Direct `HF_Iara` PQ account | Standard script `<= 2,048` B calling `CryptoLib` | `[{"name":"signature","type":"Signature"}]` (or `"ByteArray"`) | `false` |
 
 For any `SmartAccount`-bound entry:
@@ -67,7 +67,7 @@ For any `SmartAccount`-bound entry:
 
 1. Validate `extra.algorithm`, `extra.pqKeystore.version`, `extra.pqKeystore.algorithm`, `key`, and absence of `extra.curve` on post-quantum entries. Report errors for the affected entry without dropping sibling conventional accounts and without falling back to a classical signer.
 2. Check address, script, and `meta.accountId` byte-order bindings. Watch-only entries have `kdf`, `cipher`, and `payload` set to `null` and do not grant signing authority.
-3. For a `SmartAccount` opening, construct `Transaction.Script` beginning with `SmartAccount.createAccount(initialVerificationScript)` and attach the proxy witness (per `#259`).
+3. For a `SmartAccount` opening, construct `Transaction.Script` beginning with `SmartAccount.createAccount(initialVerificationScript)` and attach the proxy witness (per `#269`).
 4. After `updateVerificationScript(accountId, newController)`, keep the original `meta.accountId` and receiving `address`, replace the embedded signer record with the new controller's record, and confirm live state via `SmartAccount.getVerificationScript(accountId)` before enabling signing.
 5. Never export a mnemonic or unencrypted private key in wallet metadata.
 
@@ -83,7 +83,7 @@ Existing NEP-6 and NEP-2 accounts require no migration. Older clients that do no
 
 ### TC-1: Complete Wallet File (`uov-is-pkc` `SmartAccount`)
 
-This public fixture embeds the exact `uov-is-pkc` `seed`-mode keystore from `nep-pq-keystore` TC-1 (`accountId = 0x2b58db5c95fdbccc612af272080e58a2b2641da8`, receiving address `NQmJZ7xe3MsRGA71xQRNDbCShjF5rrE6mT`):
+This existing account uses the fixed account ID and exact `uov-is-pkc` `seed`-mode keystore from `nep-pq-keystore` TC-1 (`accountId = 0x2b58db5c95fdbccc612af272080e58a2b2641da8`, receiving address `NQmJZ7xe3MsRGA71xQRNDbCShjF5rrE6mT`):
 
 ```json
 {
@@ -155,14 +155,14 @@ This public fixture embeds the exact `uov-is-pkc` `seed`-mode keystore from `nep
 
 ### TC-2: Proxy Stability Across Rotation
 
-Starting from TC-1 of SmartAccount Verification Script (`133`-byte `secp256r1` controller):
+Starting from TC-1 of SmartAccount Verification Script (`105`-byte `secp256r1` controller):
 
-- Wire `accountId`: `cf28274d86cfdd0b9557132623b58edebbc7f396`
-- Display `meta.accountId`: `0x96f3c7bbde8eb523261357950bddcf864d2728cf`
-- Base64 60-byte proxy `contract.script`: `DBTPKCdNhs/dC5VXEyYjtY7eu8fzlhLAFQwGdmVyaWZ5DBSEgBUMOTeZztU+U8X6fn0i8MONOUFifVtS`
-- Receiving address: `NbRmJ61zHKHy8ojEUnJJzW4Z8vjWAe4osK`
+- Wire `accountId`: `015322c243091a62c93aada10db307cb995cc0dc`
+- Display `meta.accountId`: `0xdcc05c99cb07b30da1ad3ac9621a0943c2225301`
+- Base64 60-byte proxy `contract.script`: `DBQBUyLCQwkaYsk6raENswfLmVzA3BLAFQwGdmVyaWZ5DBSEgBUMOTeZztU+U8X6fn0i8MONOUFifVtS`
+- Receiving address: `NNpWz5uVRAjH8E4Cfoi641RetsFYuvWwuc`
 
-After rotating the controller via `updateVerificationScript` to a `1,902`-byte `falcon-padded-1024` script, `address`, `contract.script`, and `meta.accountId` remain unchanged while `extra.algorithm` and `extra.pqKeystore` update to the new `falcon-padded-1024` signer record.
+After rotating the controller via `updateVerificationScript` to a `1,874`-byte `falcon-padded-1024` script, `address`, `contract.script`, and `meta.accountId` remain unchanged while `extra.algorithm` and `extra.pqKeystore` update to the new `falcon-padded-1024` signer record.
 
 ### TC-3: Inconsistent Entry Rejection (Mixed Wallet)
 
