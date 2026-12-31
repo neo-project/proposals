@@ -161,10 +161,10 @@ From `post-quantum-boundary.json` (messages `message[i] = i mod 256` of lengths 
 
 | Algorithm | Signature Push (`InvocationScript`) | Serialized Witness (60 B proxy) | Controller Script (B) | `createAccount` Script (B) |
 |---|---:|---:|---:|---:|
-| `secp256r1` | `66` B (`0C 40`) | `128` B | `133` | `180` |
-| `sqisign-i` | `202` B (`0C C8`) | `264` B | `183` | `230` |
-| `falcon-padded-1024` | `1,283` B (`0D 00 05`) | `1,347` B | `1,902` | `1,950` |
-| `uov-is-pkc` | `98` B (`0C 60`) | `160` B | `66,679` | `66,729` |
+| `secp256r1` | `66` B (`0C 40`) | `128` B | `105` | `152` |
+| `sqisign-i` | `202` B (`0C C8`) | `264` B | `155` | `202` |
+| `falcon-padded-1024` | `1,283` B (`0D 00 05`) | `1,347` B | `1,874` | `1,922` |
+| `uov-is-pkc` | `98` B (`0C 60`) | `160` B | `66,651` | `66,701` |
 
 All four rows satisfy `Witness.MaxInvocationScript = 2,048` B, `MaxStorageValueSizeFromIara = 98,304` B, and `Transaction.MaxTransactionSize = 102,400` B.
 
