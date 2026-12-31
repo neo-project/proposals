@@ -10,7 +10,7 @@ Created: 2026-12-11
 
 ## Abstract
 
-This proposal specifies the native `SmartAccount` protocol lifecycle, standard NeoVM controller verification script templates, threshold composition patterns, fee accounting, and security considerations built on the two-script verification model in [SmartAccount Verification Script](https://github.com/neo-project/proposals/issues/256) and the post-quantum `CryptoLib` primitives in [Post-Quantum Signature Algorithms for Neo N3](https://github.com/neo-project/proposals/issues/246).
+This proposal specifies the native `SmartAccount` protocol lifecycle, standard NeoVM controller verification script templates, threshold composition patterns, fee accounting, and security considerations built on the two-script verification model in [SmartAccount Verification Script](https://github.com/neo-project/proposals/pull/269) and the post-quantum `CryptoLib` primitives in [Post-Quantum Signature Algorithms for Neo N3](https://github.com/neo-project/proposals/issues/246).
 
 A `SmartAccount` derives a permanent `accountId = Hash160(initialVerificationScript)` from its initial controller verification script and exposes a fixed 60-byte proxy `VerificationScript` as its receiving address. Replacing the controller script changes signing policy or cryptographic algorithm—single-key ECDSA, Falcon-padded-1024, UOV-Is-pkc, SQIsign-I, heterogeneous thresholds, or custom contract-backed guards—without changing the receiving address.
 
@@ -27,7 +27,7 @@ Keeping native Layer-1 `SmartAccount` minimal avoids locking consensus state int
 
 The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **SHOULD**, **SHOULD NOT**, **RECOMMENDED**, **MAY**, and **OPTIONAL** in this document are to be interpreted as described in RFC 2119.
 
-The proxy bytecode, `accountId` derivation, `proof` validation rules, canonical `createAccount` prefix, `getSigningDigest()` formula, and native ABI are normatively specified in [SmartAccount Verification Script](https://github.com/neo-project/proposals/issues/256).
+The proxy bytecode, `accountId` derivation, `proof` validation rules, canonical `createAccount` prefix, transaction signing message, and native ABI are normatively specified in [SmartAccount Verification Script](https://github.com/neo-project/proposals/pull/269).
 
 ### 1. Native Contract Summary (`HF_Iara`)
 
@@ -41,13 +41,15 @@ The proxy bytecode, `accountId` derivation, `proof` validation rules, canonical 
              = 0x398dc3f0227d7efac5533ed5ce9937390c158084  (display order)
   ```
 - **Storage layout:** Single prefix `0x52 || accountId(20 B)` -> raw `controllerVerificationScript` bytes (`keySize = 21` B). There is no reverse `receivingAddress -> accountId` index in native storage.
-- **Methods (6):** `createAccount(verificationScript)`, `updateVerificationScript(accountId, newVerificationScript)`, `getVerificationScript(accountId)`, `getAccountAddress(accountId)`, `getSigningDigest()`, `verify(accountId, proof)`.
+- **Methods (5):** `createAccount(verificationScript)`, `updateVerificationScript(accountId, newVerificationScript)`, `getVerificationScript(accountId)`, `getAccountAddress(accountId)`, `verify(accountId, proof)`.
 - **Events (2):** `AccountCreated(accountId, receivingAddress)` and `VerificationScriptUpdated(accountId, scriptHash)`.
-- **Diagnostic error codes (7):** `SA_ACCOUNT_ID_INVALID`, `SA_ACCOUNT_NOT_FOUND`, `SA_ACCOUNT_ALREADY_EXISTS`, `SA_VERIFICATION_SCRIPT_INVALID`, `SA_VERIFICATION_SCRIPT_UNCHANGED`, `SA_UNAUTHORIZED`, `SA_SIGNING_CONTEXT_INVALID`.
+- **Diagnostic error codes (6):** `SA_ACCOUNT_ID_INVALID`, `SA_ACCOUNT_NOT_FOUND`, `SA_ACCOUNT_ALREADY_EXISTS`, `SA_VERIFICATION_SCRIPT_INVALID`, `SA_VERIFICATION_SCRIPT_UNCHANGED`, `SA_UNAUTHORIZED`.
 
 ### 2. Standard Controller Verification Script Templates
 
-All templates below are compatible with `SmartAccount.verify`, which runs the controller under `CallFlags.ReadOnly` with `rvcount = 1`, `MaxControllerVerifyDepth = 1`, and extracted `ByteString` proof arguments placed on the evaluation stack so `args[0]` maps to `LDARG0`.
+All templates below are compatible with `SmartAccount.verify`, which runs the controller under `CallFlags.ReadOnly` with `rvcount = 1`, no nested verification, and extracted `ByteString` proof arguments placed on the evaluation stack so `args[0]` maps to `LDARG0`.
+
+In the pseudocode below, `SIGNDATA` expands to the 20-byte instruction sequence in [SmartAccount Verification Script, Section 7](https://github.com/neo-project/proposals/pull/269). It pushes `LE32(network) || txHash32`, the same 36 bytes returned by `tx.GetSignData(network)`. All signers using these templates sign the same message. A custom policy that requires separate authorization per account must define how to bind the account to the message.
 
 #### 2.1 Single-Key ECDSA Controller
 
@@ -57,12 +59,12 @@ For a 33-byte compressed ECDSA key and `NamedCurveHash` (`secp256r1SHA256 = 23` 
 PUSHINT8(curveHash)
 SWAP
 PUSHDATA1(compressedPubkey33)
-SmartAccount.getSigningDigest()      // CallFlags.ReadOnly (0x05)
+SIGNDATA
 PUSH4; PACK
 PUSH5; PUSHDATA1("verifyWithECDsa"); PUSHDATA1(cryptoLib20); SYSCALL System.Contract.Call
 ```
 
-This produces a `133`-byte controller script (matching TC-1 of SmartAccount Verification Script). The witness supplies one `ByteString` containing the 64-byte signature (`66`-byte `InvocationScript`).
+This produces a `105`-byte controller script (matching TC-1 of SmartAccount Verification Script). The witness supplies one `ByteString` containing the 64-byte signature (`66`-byte `InvocationScript`).
 
 #### 2.2 Single-Key Post-Quantum Controller
 
@@ -70,18 +72,18 @@ For `verifyWithFalconPadded1024`, `verifyWithUovIsPkc`, or `verifyWithSQIsignI`:
 
 ```text
 EncodeDataPush(publicKey)
-SmartAccount.getSigningDigest()      // CallFlags.ReadOnly (0x05)
+SIGNDATA
 PUSH3; PACK
 PUSH5; PUSHDATA1(cryptoLibMethod); PUSHDATA1(cryptoLib20); SYSCALL System.Contract.Call
 ```
 
-Because `SmartAccount.verify` pushes the single `ByteString` signature onto the evaluation stack before entering the controller, `EncodeDataPush(publicKey)` and `getSigningDigest()` assemble `[message, pubkey, signature]` directly for `CryptoLib`:
+Because `SmartAccount.verify` pushes the single `ByteString` signature onto the evaluation stack before entering the controller, `EncodeDataPush(publicKey)` and `SIGNDATA` assemble `[message, pubkey, signature]` directly for `CryptoLib`:
 
 | Algorithm | `publicKey` (B) | Controller (B) | `createAccount` Script (B) | Sig Push (B) | Serialized Witness (B) |
 |---|---:|---:|---:|---:|---:|
-| `sqisign-i` | `83` | `183` | `230` | `202` | `264` |
-| `falcon-padded-1024` | `1,793` | `1,902` | `1,950` | `1,283` | `1,347` |
-| `uov-is-pkc` | `66,576` | `66,679` | `66,729` | `98` | `160` |
+| `sqisign-i` | `83` | `155` | `202` | `202` | `264` |
+| `falcon-padded-1024` | `1,793` | `1,874` | `1,922` | `1,283` | `1,347` |
+| `uov-is-pkc` | `66,576` | `66,651` | `66,701` | `98` | `160` |
 
 #### 2.3 Heterogeneous M-of-N Threshold Controller
 
@@ -93,8 +95,8 @@ For an `M`-of-`N` threshold policy across arbitrary combinations of classical an
 
 ```text
 DEPTH; PUSH(N); EQUAL; ASSERT
-INITSLOT 2, N                        // local 0 = digest, local 1 = validCount
-SmartAccount.getSigningDigest()
+INITSLOT 2, N                        // local 0 = sign data, local 1 = validCount
+SIGNDATA
 STLOC0
 PUSH0; STLOC1
 for i in 0 .. N-1:
@@ -121,12 +123,12 @@ Any provided non-empty signature that fails verification jumps immediately to `P
 | `InvocationScript` size | `2,048` B | At most `1` `falcon-padded-1024` signature (`1,283` B push) per witness |
 | Verification gas cap | `1.5 GAS` | At most `2` `verifyWithSQIsignI` calls (`~0.629 GAS` each) per transaction |
 
-A hybrid **`2-of-3` `[falcon-padded-1024, uov-is-pkc, sqisign-i]`** threshold controller fits all three limits. The controller is `68,735` bytes. With minimal pushes, the largest two-signature invocation is `1,489` bytes. Supplying all three signatures takes `1,585` bytes.
+A hybrid **`2-of-3` `[falcon-padded-1024, uov-is-pkc, sqisign-i]`** threshold controller fits all three limits. The controller is `68,707` bytes. With minimal pushes, the largest two-signature invocation is `1,489` bytes. Supplying all three signatures takes `1,585` bytes.
 
 #### 2.4 Drop-In Standard Scripts and Layer-2 Contract Controllers
 
-- **Standard `CheckSig` / `CheckMultisig`:** Standard scripts that read `tx.GetSignData` via `System.Crypto.CheckSig` or `CheckMultisig` work as controllers, except that `CheckMultisig` expects descending-index signature ordering and does not bind signatures through `SmartAccount.getSigningDigest()` (which adds `SmartAccount` contract hash and `accountId` domain separation).
-- **Contract-backed policies (optional Layer-2):** Accounts needing time-delayed rotation, social recovery guardians, scoped AI-agent session keys, or multi-UOV rosters (exceeding `98,304` B in one script) SHOULD keep the `SmartAccount` controller script small and call an external deployed policy contract via `CallFlags.ReadOnly`. Because `SmartAccount` enforces `MaxControllerVerifyDepth = 1`, the policy contract MUST NOT re-enter `SmartAccount.verify`.
+- **Standard `CheckSig` / `CheckMultisig`:** Standard scripts can serve as controllers directly. Both syscalls use the same transaction message as the templates above. `CheckMultisig` expects signatures in descending public-key index order.
+- **Contract-backed policies (optional Layer-2):** Accounts needing time-delayed rotation, social recovery guardians, scoped session keys, or multi-UOV rosters (exceeding `98,304` B in one script) SHOULD keep the `SmartAccount` controller script small and call an external deployed policy contract via `CallFlags.ReadOnly`. The policy contract MUST NOT re-enter `SmartAccount.verify`.
 
 ### 3. Account Lifecycle
 
@@ -146,17 +148,21 @@ A hybrid **`2-of-3` `[falcon-padded-1024, uov-is-pkc, sqisign-i]`** threshold co
 
 | Controller Template | Initial Storage (B) | Initial Storage Fee (@ `100,000`) | Controller Load Fee (@ `F=30`) |
 |---|---:|---:|---:|
-| `secp256r1` (`133` B) | `154` | `0.154 GAS` | `747` datoshi |
-| `sqisign-i` (`183` B) | `204` | `0.204 GAS` | `1,027` datoshi |
-| `falcon-padded-1024` (`1,902` B) | `1,923` | `1.923 GAS` | `10,671` datoshi |
-| `uov-is-pkc` (`66,679` B) | `66,700` | `66.700 GAS` | `374,070` datoshi |
-| Hybrid `2-of-3` PQ (`68,735` B) | `68,756` | `68.756 GAS` | `385,604` datoshi |
+| `secp256r1` (`105` B) | `126` | `0.126 GAS` | `590` datoshi |
+| `sqisign-i` (`155` B) | `176` | `0.176 GAS` | `870` datoshi |
+| `falcon-padded-1024` (`1,874` B) | `1,895` | `1.895 GAS` | `10,514` datoshi |
+| `uov-is-pkc` (`66,651` B) | `66,672` | `66.672 GAS` | `373,913` datoshi |
+| Hybrid `2-of-3` PQ (`68,707` B) | `68,728` | `68.728 GAS` | `385,447` datoshi |
 
-Representative update storage fees (at `100,000` datoshi/byte): rotating `133 B -> 1,902 B` charges `1,803` bytes (`1.803 GAS`); `1,902 B -> 183 B` charges `46` bytes (`0.046 GAS`); `1,902 B -> 66,679 B` charges `65,253` bytes (`65.253 GAS`).
+At `100,000` datoshi per byte, controller rotation incurs the following storage fees.
+
+- `105 B -> 1,874 B` charges `1,796` bytes (`1.796 GAS`).
+- `1,874 B -> 155 B` charges `39` bytes (`0.039 GAS`).
+- `1,874 B -> 66,651 B` charges `65,246` bytes (`65.246 GAS`).
 
 ## Rationale
 
-Replacing the earlier monolithic multi-method native account design with a 6-method two-script `SmartAccount` removes protocol duplication, eliminates SmartAccount-only witness exceptions, avoids storing redundant key registries, and puts algorithm agility and policy extensibility into standard NeoVM bytecode and optional Layer-2 contracts.
+Replacing the earlier monolithic multi-method native account design with a 5-method two-script `SmartAccount` removes protocol duplication, eliminates SmartAccount-only witness exceptions, avoids storing redundant key registries, and puts algorithm agility and policy extensibility into standard NeoVM bytecode and optional Layer-2 contracts.
 
 ## Backwards Compatibility
 
@@ -164,7 +170,7 @@ Existing traditional Neo N3 accounts (`CheckSig`, `CheckMultisig`) and deployed 
 
 ## Security Considerations
 
-- **Opening front-running:** Because `createAccount` allows trailing instructions, an initial controller MUST bind its proof to the transaction (for example via `SmartAccount.getSigningDigest()`). A transaction-independent initial controller allows a mempool observer to front-run account creation with arbitrary trailing calls.
+- **Opening front-running:** Because `createAccount` allows trailing instructions, an initial controller MUST bind its proof to the transaction (for example via `System.Crypto.CheckSig`). A transaction-independent initial controller allows a mempool observer to front-run account creation with arbitrary trailing calls.
 - **Unrecoverable rotation:** `updateVerificationScript` checks strict NeoVM bytecode validity but cannot prove liveness of a custom script. Rotating to an unsatisfiable script or losing the sole private key without a Layer-2 recovery controller permanently locks the account.
 - **SQIsign-I malleability:** Never use raw `sqisign-i` signature bytes as a nonce or deduplication key inside a custom controller; 16 encodings verify identically.
 - **Controller gas limits:** Verification runs under `Helper.MaxVerificationGas` (`1.5 GAS`) shared across all witnesses in the transaction.
@@ -173,25 +179,25 @@ Existing traditional Neo N3 accounts (`CheckSig`, `CheckMultisig`) and deployed 
 
 ### TC-1: Single-Key Controller Vectors
 
-All scripts use `getSigningDigest()` + `CryptoLib.verifyWith*` with public keys from `post-quantum.json` (and TC-1 of SmartAccount Verification Script for `secp256r1`):
+All scripts use `SIGNDATA` + `CryptoLib.verifyWith*` with public keys from `post-quantum.json` (and TC-1 of SmartAccount Verification Script for `secp256r1`):
 
 | Template | Script (B) | `accountId` (display `UInt160`) | Receiving Address (`0x35`) |
 |---|---:|---|---|
-| `secp256r1` | `133` | `0x96f3c7bbde8eb523261357950bddcf864d2728cf` | `NbRmJ61zHKHy8ojEUnJJzW4Z8vjWAe4osK` |
-| `sqisign-i` | `183` | `0xb8601a27c3fc3339c599049b39fc59d8c1ac237f` | `NQRf3SzwYFfzG5p61uerp7szxL7H8McV3w` |
-| `falcon-padded-1024` | `1,902` | `0xd868f0ba90ff19eb36c8a876a3f66d4c96482be7` | `NbardrFDKhVeFgDUrGsgHcBdg61u1wxkoc` |
-| `uov-is-pkc` | `66,679` | `0x469074b6aab6da9cec0acb0a605e90ca4591aba0` | `NN3nqzvVSZb5JebJWCNLwvoxahKNtPexzq` |
+| `secp256r1` | `105` | `0xdcc05c99cb07b30da1ad3ac9621a0943c2225301` | `NNpWz5uVRAjH8E4Cfoi641RetsFYuvWwuc` |
+| `sqisign-i` | `155` | `0xc45e93f8c0f0f7010824310b05da59bd8e8f888b` | `NiswneAFPGMztXgfUtEmYLjWMXA7VoTswd` |
+| `falcon-padded-1024` | `1,874` | `0xea88c61306402c70aef1cce92edcf88ff7009d55` | `NhPBwXN9eKM9f8Z1qWQUEQE2C6QFvohxgb` |
+| `uov-is-pkc` | `66,651` | `0x13e8176289648bd7c8c5ba49eb2221a1f1335136` | `NLjfCr4vxSG3fFdrVNZHT1mY9cPYK2msjs` |
 
 ### TC-2: Hybrid `2-of-3` Post-Quantum Threshold Controller
 
 Constructed using Section 2.3 with `[falcon-padded-1024, uov-is-pkc, sqisign-i]` public keys from `post-quantum.json`:
 
-- Controller script length: `68,735` bytes (`<= 98,304` B)
-- `createAccount` script length: `68,785` bytes (`<= 102,400` B)
-- `accountId` (wire): `be33667ce627bd62b47cf69927428fa9cc2593b5`
-- `accountId` (display): `0xb59325cca98f422799f67cb462bd27e67c6633be`
-- Proxy script hash (wire): `9fab0ef9a54b0fe521aa9ba34f8747fd7c1a1447`
-- Receiving address: `NaUDYcKK4E8o13zLc2s1RFR7BGTuTNcv47`
+- Controller script length: `68,707` bytes (`<= 98,304` B)
+- `createAccount` script length: `68,757` bytes (`<= 102,400` B)
+- `accountId` (wire): `d5887054e56b2230eb95b3b7f21182ef2e0cbd0e`
+- `accountId` (display): `0x0ebd0c2eef8211f2b7b395eb30226be5547088d5`
+- Proxy script hash (wire): `f5d6d7d80e6526cec79c2ae19d744f93639359d3`
+- Receiving address: `NiKr7KNLMP9aYiCZYWcZusfURFE66Xd7PF`
 - Largest `InvocationScript` with exactly two signatures (Falcon, an empty UOV slot, SQIsign, and `PUSH3; PACK`) uses `1,283 + 2 + 202 + 2 = 1,489` bytes. The serialized witness is `1,553` bytes.
 - With all three signatures, the UOV push replaces the empty slot. The invocation uses `1,283 + 98 + 202 + 2 = 1,585` bytes. The serialized witness is `1,649` bytes.
 
@@ -205,7 +211,6 @@ Constructed using Section 2.3 with `[falcon-padded-1024, uov-is-pkc, sqisign-i]`
 | `updateVerificationScript` for unknown `accountId` | Faults with `SA_ACCOUNT_NOT_FOUND` |
 | `updateVerificationScript` with invalid or oversized (`> 98,304` B) script | Faults with `SA_VERIFICATION_SCRIPT_INVALID` |
 | `createAccount` or `updateVerificationScript` without valid proxy witness (or via `OracleResponse` for `createAccount`) | Faults with `SA_UNAUTHORIZED` |
-| `getSigningDigest()` outside active controller verification | Faults with `SA_SIGNING_CONTEXT_INVALID` |
 | Zero `accountId` passed to native methods | Faults with `SA_ACCOUNT_ID_INVALID` |
 
 ## Implementations
