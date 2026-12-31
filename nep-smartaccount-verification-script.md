@@ -41,7 +41,7 @@ The native contract `SmartAccount` is registered with:
 - `Witness.MaxVerificationScript = 2,048` bytes (pre-Iara legacy: `1,024` bytes)
 - `Transaction.MaxTransactionSize = 102,400` bytes (`100 KiB`, also bounding `Transaction.Script`)
 - Controller verification script / storage value ceiling: `98,304` bytes (`96 KiB`, `MaxStorageValueSizeFromIara`)
-- Controller verification nesting limit: `MaxControllerVerifyDepth = 1`
+- Only one SmartAccount controller verification may be active in an engine at a time.
 - Proxy witness argument count ceiling: `MaxProxyArgs = 255`
 - Verification gas cap: standard `Helper.MaxVerificationGas` (`1.5 GAS`)
 
@@ -149,7 +149,7 @@ On success, `createAccount` stores `verificationScript` and emits `AccountCreate
 
 When invoked during `TriggerType.Verification`, `SmartAccount.verify(accountId, proof)` MUST enforce:
 
-1. `Trigger == TriggerType.Verification`, `ScriptContainer` is a `Transaction`, `accountId` is non-zero, and controller nesting depth is less than `MaxControllerVerifyDepth` (`1`).
+1. `Trigger == TriggerType.Verification`, `ScriptContainer` is a `Transaction`, `accountId` is non-zero, and no SmartAccount controller verification is already active in the engine.
 2. Direct invocation from the proxy verification script: `CallingScriptHash == receivingAddress` and `EntryScriptHash == receivingAddress`.
 3. `InvocationScript` left exactly one item on the caller evaluation stack (`CallingContext.EvaluationStack.Count == 0` when `verify` runs).
 4. The transaction signer/witness entry for `receivingAddress` carries the exact 60-byte proxy `VerificationScript` for `accountId` (`HasProxyWitness`).
@@ -165,28 +165,29 @@ When invoked during `TriggerType.Verification`, `SmartAccount.verify(accountId, 
   - `EntryScriptHash`: `receivingAddress` (the proxy script hash)
   - `CallingScriptHash`: `SmartAccount.Hash`
   - `ExecutingScriptHash`: `Hash160(controllerScript)` (the active controller script hash)
-- A per-engine `ControllerVerifyStack` recording the active `accountId` is pushed while the controller executes and popped on exit, scoping `SmartAccount.getSigningDigest()` to active controller verification and enforcing `MaxControllerVerifyDepth = 1`.
 - Controller uncaught `THROW`, `ABORT`, out-of-gas, VM limit violations, or leaving any number of items other than `1` on the evaluation stack (`rvcount = 1` mismatch) faults the verification engine and rejects witness verification.
 - When the controller returns cleanly with one stack item, `SmartAccount.verify` returns `true` if and only if that item has type `Boolean` and value `true`; returning `false` or any non-`Boolean` stack item returns `false`.
 
-### 7. Signing digest (`getSigningDigest`)
+### 7. Transaction sign data
 
-Controller scripts that verify signatures against the transaction SHOULD call `SmartAccount.getSigningDigest()` (see [Security Considerations](#security-considerations) for opening transactions), which returns a canonical 32-byte digest bound to the active verification context:
+The standard controllers use the same 36-byte message as `System.Crypto.CheckSig` and `System.Crypto.CheckMultisig`:
 
 ```text
-digest = SHA256("NeoSA/Tx" || 0x01 || LE32(network) || core20 || accountId20 || txHash32)
+tx.GetSignData(network) = LE32(network) || txHash32
 ```
 
-| Field | Bytes | Encoding |
-|---|---:|---|
-| Domain prefix | 8 | ASCII `"NeoSA/Tx"` |
-| Domain version | 1 | `0x01` |
-| `network` | 4 | Little-endian `UInt32` network magic |
-| `core20` | 20 | Wire-order `SmartAccount` contract hash |
-| `accountId20` | 20 | Wire-order `accountId` |
-| `txHash32` | 32 | Wire-order `Transaction.Hash` |
+`network` is the unsigned 32-bit network magic. `txHash32` is the transaction hash in wire order. The examples below use this 20-byte sequence to build the message for `CryptoLib`:
 
-Calling `getSigningDigest()` outside an active `SmartAccount` controller verification frame (when the engine's `ControllerVerifyStack` is empty or `ScriptContainer` is not a `Transaction`) MUST fault with `SA_SIGNING_CONTEXT_INVALID`.
+```text
+SYSCALL System.Runtime.GetNetwork
+PUSH4 NEWBUFFER CAT PUSH4 LEFT
+SYSCALL System.Runtime.GetScriptContainer
+PUSH0 PICKITEM CAT CONVERT ByteString
+```
+
+Appending four zero bytes and taking the first four bytes gives the fixed-width little-endian network magic even when the VM integer encoding is shorter or has a sign byte. Item zero of the transaction contains `txHash32`.
+
+The standard message is the same for every signer of a given transaction on a given network. A custom controller that needs to distinguish accounts sharing a key can also bind the message to the proxy address obtained from `System.Runtime.GetEntryScriptHash`. The wallet and controller must agree on that encoding.
 
 ### 8. Native contract ABI
 
@@ -198,7 +199,6 @@ Methods:
 | `updateVerificationScript` | `accountId: Hash160, newVerificationScript: ByteArray` | `Void` | `All` |
 | `getVerificationScript` | `accountId: Hash160` | `ByteArray?` | `ReadStates` |
 | `getAccountAddress` | `accountId: Hash160` | `Hash160` | `None` |
-| `getSigningDigest` | *(none)* | `ByteArray` | `ReadStates` |
 | `verify` | `accountId: Hash160, proof: Any` | `Boolean` | `ReadOnly` |
 
 Events:
@@ -224,7 +224,7 @@ Future implementations MUST preserve the 60-byte proxy script format, native tar
 
 ## Security Considerations
 
-An initial controller verification script MUST bind its authorization proof to the transaction (for example via `SmartAccount.getSigningDigest()` or `System.Crypto.CheckSig`).
+An initial controller verification script MUST bind its authorization proof to the transaction, for example by checking a signature over `tx.GetSignData(network)`.
 
 Because `createAccount` permits trailing instructions (enabling atomic open-and-pay transactions), a transaction-independent proof (such as a hash-lock, `PUSHT`, or state-only check) lets an observer who sees the pending opening transaction in the mempool front-run it with the same `createAccount(initialVerificationScript)` prefix followed by an asset transfer or `updateVerificationScript`. The victim's original transaction can still pass witness verification against the stored script and then fault during execution with `SA_ACCOUNT_ALREADY_EXISTS`, wasting its fees.
 
@@ -232,45 +232,43 @@ Pre-funding `receivingAddress` before `createAccount` is confirmed on-chain is o
 
 ## Test Cases
 
-Both examples use secp256r1 controllers that call `getSigningDigest` and `verifyWithECDsa`. Decode the hexadecimal `initialVerificationScript` below, ignoring line breaks. Hash the decoded bytes without a length prefix to obtain `accountId`. The address version is `0x35`.
+Both examples use secp256r1 controllers that construct the standard transaction sign data and call `CryptoLib.verifyWithECDsa`. Decode the hexadecimal `initialVerificationScript` below, ignoring line breaks. Hash the decoded bytes without a length prefix to obtain `accountId`. The address version is `0x35`.
 
 ### TC-1. Single-key controller
 
-The initial controller script is 133 bytes long.
+The initial controller script is 105 bytes long.
 
 ```text
-0017500c2103b209fd4f53a7170ea4444e0cb0a6bb6a53c2bd016926989cf85f9b0fba17a70c10c0
-150c106765745369676e696e674469676573740c148480150c393799ced53e53c5fa7e7d22f0c38d
-3941627d5b5214c0150c0f7665726966795769746845434473610c141bf575ab1189688413610a35
-a12886cde0b66c7241627d5b52
+0017500c2103b209fd4f53a7170ea4444e0cb0a6bb6a53c2bd016926989cf85f9b0fba17a70c41c5
+fba0e014888b148d412d51083010ce8bdb2814c0150c0f7665726966795769746845434473610c14
+1bf575ab1189688413610a35a12886cde0b66c7241627d5b52
 ```
 
-- `accountId` in wire order is `cf28274d86cfdd0b9557132623b58edebbc7f396`.
-- The proxy script is `0c14cf28274d86cfdd0b9557132623b58edebbc7f39612c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52`.
-- The proxy script hash in wire order is `aa2c708c2187a847073103ab827120208a12e378`.
-- The receiving address is `NbRmJ61zHKHy8ojEUnJJzW4Z8vjWAe4osK`.
+- `accountId` in wire order is `015322c243091a62c93aada10db307cb995cc0dc`.
+- The proxy script is `0c14015322c243091a62c93aada10db307cb995cc0dc12c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52`.
+- The proxy script hash in wire order is `1fe06d05b2a3d3c4a0ec3b629b20e96769ae3245`.
+- The receiving address is `NNpWz5uVRAjH8E4Cfoi641RetsFYuvWwuc`.
 
 ### TC-2. Direct 2-of-3 controller
 
-The initial controller script is 367 bytes long. Wallets push the three signature slots last-to-first (using empty `0C 00` for omitted signers) followed by `PUSH3; PACK` in `InvocationScript` so `proof` is `[sig0, sig1, sig2]`.
+The initial controller script is 339 bytes long. Wallets push the three signature slots last-to-first (using empty `0C 00` for omitted signers) followed by `PUSH3; PACK` in `InvocationScript` so `proof` is `[sig0, sig1, sig2]`.
 
 ```text
-4313973957020310c0150c106765745369676e696e674469676573740c148480150c393799ced53e
-53c5fa7e7d22f0c38d3941627d5b5270107178ca27630000000017780c2103b209fd4f53a7170ea4
-444e0cb0a6bb6a53c2bd016926989cf85f9b0fba17a70c6814c0150c0f7665726966795769746845
-434473610c141bf575ab1189688413610a35a12886cde0b66c7241627d5b5227d6000000699c7179
-ca27630000000017790c2102df48f60e8f3e01c48ff40b9b7f1310d7a8b2a193188befe1c2e3df74
-0e8950936814c0150c0f7665726966795769746845434473610c141bf575ab1189688413610a35a1
-2886cde0b66c7241627d5b522771000000699c717aca276300000000177a0c2103b8d9d5771d8f51
-3aa0869b9cc8d50986403b78c6da36890638c3d46a5adce04a6814c0150c0f766572696679576974
-6845434473610c141bf575ab1189688413610a35a12886cde0b66c7241627d5b52270c000000699c
-716912b8400940
+4313973957020341c5fba0e014888b148d412d51083010ce8bdb2870107178ca2763000000001778
+0c2103b209fd4f53a7170ea4444e0cb0a6bb6a53c2bd016926989cf85f9b0fba17a70c6814c0150c
+0f7665726966795769746845434473610c141bf575ab1189688413610a35a12886cde0b66c724162
+7d5b5227d6000000699c7179ca27630000000017790c2102df48f60e8f3e01c48ff40b9b7f1310d7
+a8b2a193188befe1c2e3df740e8950936814c0150c0f7665726966795769746845434473610c141b
+f575ab1189688413610a35a12886cde0b66c7241627d5b522771000000699c717aca276300000000
+177a0c2103b8d9d5771d8f513aa0869b9cc8d50986403b78c6da36890638c3d46a5adce04a6814c0
+150c0f7665726966795769746845434473610c141bf575ab1189688413610a35a12886cde0b66c72
+41627d5b52270c000000699c716912b8400940
 ```
 
-- `accountId` in wire order is `f8b68c30b57ce70e0d80cfc0e0e8ba76978be8e0`.
-- The proxy script is `0c14f8b68c30b57ce70e0d80cfc0e0e8ba76978be8e012c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52`.
-- The proxy script hash in wire order is `bf39e7ff026220a98b39e2bb1a635dc85a75c491`.
-- The receiving address is `NdM5cnrAon1JpXT6jCLVpiHgJKtMT2BWzo`.
+- `accountId` in wire order is `817b09b4ff98cd9166a88245fd2f0d982fb9a0ea`.
+- The proxy script is `0c14817b09b4ff98cd9166a88245fd2f0d982fb9a0ea12c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52`.
+- The proxy script hash in wire order is `7588c46184886e3aa865d2867fad05665142f00a`.
+- The receiving address is `NWdS5woe2E91xSwuqxYcER4S8cryKXWuyR`.
 
 ### TC-3. Encoding and lengths
 
@@ -283,4 +281,4 @@ ca27630000000017790c2102df48f60e8f3e01c48ff40b9b7f1310d7a8b2a193188befe1c2e3df74
 
 ## Implementations
 
-The reference C# implementation is in `neo-project/neo` (`src/Neo/SmartContract/Native/SmartAccount.cs`), providing `SmartAccount.CreateProxyScript`, `IsProxyVerificationScript`, `GetAccountAddress`, `TryReadCreateAccountPrefix`, and `ComputeSigningDigest`.
+The reference C# implementation is in `neo-project/neo` (`src/Neo/SmartContract/Native/SmartAccount.cs`), providing `SmartAccount.CreateProxyScript`, `IsProxyVerificationScript`, `GetAccountAddress`, and `TryReadCreateAccountPrefix`.
