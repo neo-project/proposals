@@ -44,11 +44,11 @@ Immediately after deriving or rotating a `SmartAccount`, wallets SHOULD export a
 ```json
 {
   "schema": "neo-sa-backup/v1",
-  "accountId": "0x96f3c7bbde8eb523261357950bddcf864d2728cf",
-  "accountIdWireHex": "cf28274d86cfdd0b9557132623b58edebbc7f396",
-  "receivingAddress": "NbRmJ61zHKHy8ojEUnJJzW4Z8vjWAe4osK",
+  "accountId": "0xdcc05c99cb07b30da1ad3ac9621a0943c2225301",
+  "accountIdWireHex": "015322c243091a62c93aada10db307cb995cc0dc",
+  "receivingAddress": "NNpWz5uVRAjH8E4Cfoi641RetsFYuvWwuc",
   "networkMagic": 860833102,
-  "controllerScriptHash": "0x96f3c7bbde8eb523261357950bddcf864d2728cf",
+  "controllerScriptHash": "0xdcc05c99cb07b30da1ad3ac9621a0943c2225301",
   "initialVerificationScript": null,
   "derivation": null
 }
@@ -74,7 +74,9 @@ To restore a `SmartAccount` on a new device:
 
 ### 3. Transaction Construction, Rotation, and Fee Sponsorship
 
-1. **Opening (`createAccount`):** Verify locally that `initialVerificationScript` binds its proof to the transaction (for example via `SmartAccount.getSigningDigest()` or `System.Crypto.CheckSig`) **before** displaying `receivingAddress` for pre-funding. Build `Transaction.Script` with the canonical `createAccount(initialVerificationScript)` prefix plus any optional trailing calls (atomic open-and-pay). Confirm Application `HALT`, the exact `AccountCreated(accountId, receivingAddress)` event, and separate outcomes for any trailing transfer calls.
+For the standard controller templates, wallets sign the 36 bytes returned by `tx.GetSignData(networkMagic)` (`LE32(networkMagic) || txHash32`). The transaction hash commits to the ordered signers and their scopes. All signers using this format sign the same bytes, so wallets should display the complete signer list and scopes before confirmation.
+
+1. **Opening (`createAccount`):** Verify locally that `initialVerificationScript` binds its proof to the transaction (for example via `System.Crypto.CheckSig` or a `CryptoLib` verifier over the standard transaction message) **before** displaying `receivingAddress` for pre-funding. Build `Transaction.Script` with the canonical `createAccount(initialVerificationScript)` prefix plus any optional trailing calls (atomic open-and-pay). Confirm Application `HALT`, the exact `AccountCreated(accountId, receivingAddress)` event, and separate outcomes for any trailing transfer calls.
 2. **Proof encoding (`proof: Any`):**
    - Single-argument controllers: push one non-empty `ByteString` (`PUSHDATA1` for `<= 255` B, `PUSHDATA2` for `256..2,045` B).
    - Multi-argument controllers (e.g., M-of-N thresholds): push slots **last-to-first** (`slot_{N-1}` down to `slot_0`), using empty `0C 00` for omitted slots, followed by `PUSH(N); PACK`. Confirm total `InvocationScript <= 2,048` bytes.
@@ -127,7 +129,7 @@ Verifiers MUST:
 Before production rollout, wallet, SDK, indexer, and node teams SHOULD jointly run three drills:
 
 1. **Rotation invalidation:** Rotate a controller via `updateVerificationScript`, then verify that both a transaction signed by the old key and a dApp login bound to the prior `controllerScriptHash` are rejected immediately.
-2. **Large PQ & hybrid threshold flow:** Execute opening, payment, and fee-sponsored transactions for single-key `uov-is-pkc` (`66,679` B controller), `falcon-padded-1024` (`1,283` B push), and hybrid `2-of-3` `[falcon-padded-1024, uov-is-pkc, sqisign-i]` (`68,735` B controller) under live `HF_Iara` limits. With minimal pushes, check both the largest two-signature invocation (`1,489` B) and the three-signature invocation (`1,585` B).
+2. **Large PQ & hybrid threshold flow:** Execute opening, payment, and fee-sponsored transactions for single-key `uov-is-pkc` (`66,651` B controller), `falcon-padded-1024` (`1,283` B push), and hybrid `2-of-3` `[falcon-padded-1024, uov-is-pkc, sqisign-i]` (`68,707` B controller) under live `HF_Iara` limits. With minimal pushes, check both the largest two-signature invocation (`1,489` B) and the three-signature invocation (`1,585` B).
 3. **Spare-device recovery:** Restore a rotated `SmartAccount` on a clean device using backup/indexer `accountId`, live `getVerificationScript(accountId)`, and the current signer's keystore, then complete a spend.
 
 ## Rationale
@@ -140,21 +142,18 @@ Strictly additive client, indexer, and dApp conventions. Classical ECDSA wallets
 
 ## Test Cases
 
-### TC-1: `SmartAccount.getSigningDigest()` Vector
+### TC-1: Standard Transaction Signing Message
 
-Inputs matching TC-1 of SmartAccount Verification Script:
+Given a transaction hash in wire order, the wallet and controller MUST agree on the following bytes:
 
 - `networkMagic`: `860833102` (`4e454f33` LE)
-- `core20`: `8480150c393799ced53e53c5fa7e7d22f0c38d39`
-- `accountId20`: `cf28274d86cfdd0b9557132623b58edebbc7f396`
 - `txHash32`: `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f`
-- `85`-byte preimage: `4e656f53412f5478014e454f338480150c393799ced53e53c5fa7e7d22f0c38d39cf28274d86cfdd0b9557132623b58edebbc7f396000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f`
-- `SHA256(preimage)`: `a2f8b0f2036113bdbdae264bf5634c1e8f28b5bce6ac7ead92e21e2a89de30c3`
+- `tx.GetSignData(networkMagic)` (36 bytes): `4e454f33000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f`
 
 ### TC-2: Login Invalidation on Rotation
 
-1. Issue a `loginDigest` while `NbRmJ61zHKHy8ojEUnJJzW4Z8vjWAe4osK` runs its initial `133`-byte `secp256r1` controller (`controllerScriptHash = 0x96f3c7bbde8eb523261357950bddcf864d2728cf`).
-2. Rotate to a `1,902`-byte `falcon-padded-1024` controller (`controllerScriptHash = 0xd868f0ba90ff19eb36c8a876a3f66d4c96482be7`).
+1. Issue a `loginDigest` while `NNpWz5uVRAjH8E4Cfoi641RetsFYuvWwuc` runs its initial `105`-byte `secp256r1` controller (`controllerScriptHash = 0xdcc05c99cb07b30da1ad3ac9621a0943c2225301`).
+2. Rotate to a `1,874`-byte `falcon-padded-1024` controller (`controllerScriptHash = 0xea88c61306402c70aef1cce92edcf88ff7009d55`).
 3. Re-submitting the prior login proof MUST fail because live `getVerificationScript` yields a different `controllerScriptHash20`.
 
 ### TC-3: PQ Security Labeling Matrix
@@ -171,10 +170,10 @@ Inputs matching TC-1 of SmartAccount Verification Script:
 
 ### TC-4: Atomic Open-and-Pay, Rotation, and Spend Walkthrough
 
-1. Derive `NbRmJ61zHKHy8ojEUnJJzW4Z8vjWAe4osK` offline from the `133`-byte `secp256r1` controller (`accountId = 0x96f3c7bbde8eb523261357950bddcf864d2728cf`).
+1. Derive `NNpWz5uVRAjH8E4Cfoi641RetsFYuvWwuc` offline from the `105`-byte `secp256r1` controller (`accountId = 0xdcc05c99cb07b30da1ad3ac9621a0943c2225301`).
 2. Open with `createAccount(controllerV1)` plus a trailing GAS transfer (`ASSERT` return value). Confirm `HALT`, `AccountCreated`, and the GAS `Transfer` event independently.
-3. Call `updateVerificationScript(accountId, controllerV2)` (`1,902`-byte `falcon-padded-1024` controller), confirm `VerificationScriptUpdated(accountId, 0xd868f0ba90ff19eb36c8a876a3f66d4c96482be7)`.
-4. Spend from `NbRmJ61zHKHy8ojEUnJJzW4Z8vjWAe4osK` using the exact same 60-byte proxy script and a `1,283`-byte `PUSHDATA2` Falcon signature push (`1,347`-byte serialized witness).
+3. Call `updateVerificationScript(accountId, controllerV2)` (`1,874`-byte `falcon-padded-1024` controller), confirm `VerificationScriptUpdated(accountId, 0xea88c61306402c70aef1cce92edcf88ff7009d55)`.
+4. Spend from `NNpWz5uVRAjH8E4Cfoi641RetsFYuvWwuc` using the exact same 60-byte proxy script and a `1,283`-byte `PUSHDATA2` Falcon signature push (`1,347`-byte serialized witness).
 
 ## Implementations
 
