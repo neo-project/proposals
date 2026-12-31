@@ -12,7 +12,7 @@ Created: 2026-12-13
 
 A `SmartAccount` owner can authorize a limited number of account openings and pay their fees without signing each opening transaction. The new account may start with zero GAS, sign its opening with any valid `HF_Iara` controller script, and optionally move tokens from another authorized account in the same transaction.
 
-This proposal adds a fee witness (`InvocationScript = 0C 00`) and a block validity rule as a separately activated consensus extension on top of two-script `SmartAccount` (`#259`, `#252`). A block containing a sponsored transaction is valid only if the opening and any requested transfer succeed; a failed migration consumes neither GAS nor quota.
+This proposal adds a fee witness (`InvocationScript = 0C 00`) and a block validity rule as a separately activated consensus extension on top of two-script `SmartAccount` (`#269`, `#265`). A block containing a sponsored transaction is valid only if the opening and any requested transfer succeed; a failed migration consumes neither GAS nor quota.
 
 ## Motivation
 
@@ -79,7 +79,7 @@ A sponsored transaction MUST use version `0`, have no attributes, and carry thes
 | `1` | New `SmartAccount` proxy script hash | `CalledByEntry` | Valid opening proof against `initialVerificationScript` |
 | `2` | Token source | `CalledByEntry` | Valid N3 authorization for the source |
 
-The sponsor uses its existing 60-byte proxy script (`#259`). Its fee witness `InvocationScript` is exact `0C 00` (a minimal push of an empty `ByteString`). The serialized fee witness is `02 0C 00 3C` followed by the 60-byte proxy script (`64` bytes total).
+The sponsor uses its existing 60-byte proxy script (`#269`). Its fee witness `InvocationScript` is exact `0C 00` (a minimal push of an empty `ByteString`). The serialized fee witness is `02 0C 00 3C` followed by the 60-byte proxy script (`64` bytes total).
 
 Because base `HF_Iara` `SmartAccount.verify` strictly rejects an empty single `ByteString` (`TryExtractProofArgs`), `0C 00` never collides with any valid controller proof. The verifier MUST reject `0C 00` in every other signer position or context; it conveys zero application authority.
 
@@ -127,7 +127,7 @@ Wire-order hex. Mode `0` terms for heights `1,000,001..1,100,000`, `cap = 6 GAS`
 terms = 0041420f00e0c810000046c32300000000005847f80d00000064000000
 ```
 
-Independent `planId` and fee witness vector (using `TC-1` `133`-byte `secp256r1` controller from `#259` for the opened account):
+Independent `planId` and fee witness vector (using `TC-1` `105`-byte `secp256r1` controller from `#269` for the opened account):
 
 ```text
 networkMagic      = 860833102
@@ -137,13 +137,13 @@ sponsorScriptHash = 42 repeated 20 times
 adminTxHash32     = 67 repeated 32 times
 planId (110 B)    = 9019cc40501e7667a3d2d599e1d6cfcdfd1aa178122e8bcb078c10f2b055e548
 feeWitness (64 B) = 5aef0cf7a913fc68837eb1dd2fc94f6a74d1a64152e4cadb573b4dd6ea0a6c86 (SHA-256)
-scriptNoTransfer  = 215 B, SHA256 = d39bd4bded0f57769e0610557b95ac3c1d442581d75c22a1a6cfa26afba2233e
+scriptNoTransfer  = 187 B, SHA256 = 0b17e280b67c85aefc3080198cdec12c7c59aabce78e427b328a80f83b01f8f9
 ```
 
-Mode `1` script appending a `1`-datoshi GAS transfer (`source20 = 11b7272a59582d7ef17124d67e55b6b6e9e4a01b`, `newProxy20 = aa2c708c2187a847073103ab827120208a12e378`, `token20 = cf76e28bd0062c4a478ee35561011319f3cfa4d2`):
+Mode `1` script appending a `1`-datoshi GAS transfer (`source20 = 11b7272a59582d7ef17124d67e55b6b6e9e4a01b`, `newProxy20 = 1fe06d05b2a3d3c4a0ec3b629b20e96769ae3245`, `token20 = cf76e28bd0062c4a478ee35561011319f3cfa4d2`):
 
 ```text
-scriptWithTransfer = 302 B, SHA256 = bff14dbce65b7b4deaea6ffb97e47ad1a9cbdff4e9c63ea03ac4860a6da32314
+scriptWithTransfer = 274 B, SHA256 = 257abd2fa0ff3bea039aaf91eaa2a528d809160482a1d831eabce64aa8746d93
 ```
 
 | Case | Expected Result |
