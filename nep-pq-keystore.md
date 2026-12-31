@@ -54,7 +54,9 @@ All binary fields (`salt`, `nonce`, `payload.data = ciphertext || 16 B GCM tag`)
 | `mobile` | `65,536` | `3` | `4` | Mobile / browser wallets |
 | `minimum` | `19,456` | `2` | `1` | Lowest accepted parameter floor |
 
-Readers MUST pass UTF-8 bytes of `NFKC(password)` to Argon2id, MUST accept records meeting either the `desktop` floor (`m >= 2,097,152`, `t >= 1`, `p >= 4`) or the `minimum` floor (`m >= 19,456`, `t >= 2`, `p >= 1`), and MUST reject weaker parameters with an upgrade prompt.
+Before allocating Argon2id working memory or starting key derivation, readers MUST validate the integer parameters against [RFC 9106 §3.1](https://www.rfc-editor.org/rfc/rfc9106.html#section-3.1) and enforce documented local upper bounds on `m`, `t`, `p` and estimated work (`m * t`). If a calculation overflows or a local bound is exceeded, readers MUST reject the operation with a resource-limit error. Readers MUST NOT reduce parameters to fit the budget.
+
+Within these limits, readers MUST accept parameters meeting either the `desktop` floor (`m >= 2,097,152`, `t >= 1`, `p >= 4`) or the `minimum` floor (`m >= 19,456`, `t >= 2`, `p >= 1`) and MUST reject weaker parameters with an upgrade prompt. Readers MUST pass the UTF-8 bytes of `NFKC(password)` to Argon2id.
 
 ### 4. Payload Modes and Canonical AES-256-GCM AAD
 
@@ -77,7 +79,7 @@ AAD = UTF8("neo-pq-keystore")
       || UTF8(addressHint)
 ```
 
-Mutating `version`, `algorithm`, KDF parameters, `payload.mode`, or `addressHint` MUST fail GCM authentication. Non-cryptographic label edits inside `meta` remain valid.
+Changes to `version`, `algorithm`, KDF parameters, `payload.mode`, or `addressHint` that pass input validation MUST fail GCM authentication. Non-cryptographic label edits inside `meta` remain valid.
 
 ### 5. Watch-Only Records and Account Binding
 
@@ -107,7 +109,7 @@ All fixtures below use public test data only. Fixed parameters: `password = "cor
 
 ### TC-1: `uov-is-pkc` `seed`-Mode Record
 
-Encrypts `seed("uov-is-pkc", 0, 0) = fd2001184f65539c270c1d7a17bf430944618b2376f5ebc70e7fe3a4de7b86aa` bound to its single-key `uov-is-pkc` SmartAccount:
+Encrypts `seed("uov-is-pkc", 0, 0) = fd2001184f65539c270c1d7a17bf430944618b2376f5ebc70e7fe3a4de7b86aa` for an existing SmartAccount. The account ID is fixed for this fixture, even if the current signing key was installed by rotation. The encrypted record authenticates the corresponding address.
 
 ```json
 {
@@ -149,7 +151,7 @@ Encrypts `seed("uov-is-pkc", 0, 0) = fd2001184f65539c270c1d7a17bf430944618b2376f
 
 - **`uov-is-pkc` `sk` mode:** Encrypting the `348,704`-byte expanded private key from `seed("uov-is-pkc", 0, 0)` with the same KAT parameters, `addressHint`, and `meta` (`label = "UOV-Is-pkc expanded sk KAT"`) yields a `348,720`-byte ciphertext (`SHA256 = 4f9f389620c4642a7773178857d11d93ee724b5447b71f5507018e135dc93fd1`). Its `ref` digest (SHA-256 over RFC 8785 JCS UTF-8 bytes of the full record) is `367256bce032977e6062889a5dfb0ef41a3128b162b480407d5a07fc0194b52e`.
 - **`falcon-padded-1024` `sk` mode:** Deterministic PKCS#8 DER key (`4,140` B, `SHA256(sk) = 58dd141fcd56a3983debb270dde474120a041bf8b56e12960c58594c90db8a3d`, `SHA256(pk) = 2c433a3a7032e8e9fde0d2ab82d1b4d53698078a9c37f7877d12536943fb9adf`) bound to SmartAccount `accountId = 0x58b3f424fc80f51a41a9c0b6ada2cb3e1905ca2e` (`addressHint = NegSR94zw732HGLdDiWLD8LL9SGYQwGr8S`, `label = "Falcon-padded-1024 PKCS#8 sk KAT"`): `4,156`-byte ciphertext (`SHA256 = d8792fd64f3956be381fd888472a3e4d8e2260ef54bb4fec89a32094fd40be59`). Its `ref` JCS SHA-256 is `fd839c2af5f8d5245afebb65ce8fc727bc1418f70ecbccb2ed57990539c758fe`.
-- **Watch-only (`secp256r1`):** Bound to TC-1 of SmartAccount Verification Script (`NbRmJ61zHKHy8ojEUnJJzW4Z8vjWAe4osK`):
+- **Watch-only (`secp256r1`):** Bound to the 105-byte controller in TC-1 of SmartAccount Verification Script (`NNpWz5uVRAjH8E4Cfoi641RetsFYuvWwuc`):
 
 ```json
 {
@@ -159,11 +161,11 @@ Encrypts `seed("uov-is-pkc", 0, 0) = fd2001184f65539c270c1d7a17bf430944618b2376f
   "kdf": null,
   "cipher": null,
   "payload": null,
-  "addressHint": "NbRmJ61zHKHy8ojEUnJJzW4Z8vjWAe4osK",
+  "addressHint": "NNpWz5uVRAjH8E4Cfoi641RetsFYuvWwuc",
   "meta": {
     "publicKey": "03b209fd4f53a7170ea4444e0cb0a6bb6a53c2bd016926989cf85f9b0fba17a70c",
     "publicKeyHash": "0c2c4a7f314a6651197a79403b5706cc7dbc45e1433c044acd0a179b899609ba",
-    "accountId": "0x96f3c7bbde8eb523261357950bddcf864d2728cf",
+    "accountId": "0xdcc05c99cb07b30da1ad3ac9621a0943c2225301",
     "label": "secp256r1 watch-only fixture"
   }
 }
@@ -171,9 +173,10 @@ Encrypts `seed("uov-is-pkc", 0, 0) = fd2001184f65539c270c1d7a17bf430944618b2376f
 
 ### TC-3: Rejection Cases
 
-1. Changing `payload.mode` (e.g., `"seed"` -> `"sk"`), `algorithm`, `addressHint`, `version`, or KDF `params` in TC-1 MUST fail GCM tag verification.
+1. Change `payload.mode`, `algorithm`, `addressHint`, `version`, or KDF `params` in TC-1. Reject the record during input validation or, if it passes those checks, on GCM tag verification.
 2. Reject `payload.mode = "seed"` when `algorithm = "falcon-padded-1024"`.
-3. Reject KDF parameters weaker than `(m=19456, t=2, p=1)`, compression wrappers, unknown `version`, or post-quantum secrets wrapped in NEP-2 `6P`.
+3. Reject KDF parameters meeting neither floor in Section 3, compression wrappers, unknown `version`, or post-quantum secrets wrapped in NEP-2 `6P`.
+4. Set test limits so each bound can be exercised independently. Accept otherwise valid parameters exactly at each bound. Exceed each bound in turn, including the work bound with all three parameters individually within limits. On excess or arithmetic overflow, report a resource-limit error without allocating Argon2id working memory or invoking the KDF.
 
 ## Implementations
 
