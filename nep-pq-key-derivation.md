@@ -128,7 +128,7 @@ Expanding `seed("uov-is-pkc", 0, 0)` with `UovIsPkc.GenerateKeyPair(seed)` produ
 
 - `66,576`-byte public key: `SHA256(pk) = ac0fc0bb268623e5dd80f3ef68a2e957f6923df9d46520d35b574f7804af726e`
 - `348,704`-byte private key: `SHA256(sk) = 6f29402d3d730d0483be320079ff88eebbacff2b619726762a47c7b769949823`
-- Single-key `SmartAccount` (`66,679`-byte controller): `accountId = 0x2b58db5c95fdbccc612af272080e58a2b2641da8`, receiving address `NQmJZ7xe3MsRGA71xQRNDbCShjF5rrE6mT`.
+- Using this public key in the standard single-key `uov-is-pkc` template from [SmartAccount Native Account Protocol](https://github.com/neo-project/proposals/pull/265) produces a `66,651`-byte initial controller, `accountId = 0x79c2acd0c22b27fadf09a06a8493089f637ee062`, and receiving address `NQTbw6iSqzv1Ky4tH3RXJC43ss5x7ZSaCx`.
 
 For reference on `sqisign-i` `p324_3` KAT #0 key generation (`UT_PostQuantumSigning` in `neo-project/neo`), `48`-byte entropy `7c9935a0b07694aa0c6d10e4db6b1add2fd81a25ccb148032dcd739936737f2db505d7cfad1b497499323c8686325e47` produces an `83`-byte public key (`SHA256 = 1b7556643abb56dcba1feb283e5975b1f08a0038cd16f26a266914c05b10b7e1`, last byte `0x05 >= 2`) and a `270`-byte private key (`SHA256 = 31cb4b6a164de5087c995f5a3a0761151215ddb815484bf89f52529be8030455`).
 
